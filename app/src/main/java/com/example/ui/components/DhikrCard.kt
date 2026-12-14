@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.content.Intent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -86,6 +89,7 @@ fun DhikrCard(
         label = "card_border"
     )
 
+    val context = LocalContext.current
     val arabicFont: FontFamily = settings.fontChoice.toFontFamily()
     val displayArabic = if (settings.showTashkeel) item.arabic else item.arabicPlain
     var showVirtueExpanded by remember(item.id) { mutableStateOf(false) }
@@ -134,7 +138,36 @@ fun DhikrCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+
+                IconButton(
+                    onClick = {
+                        val shareBody = buildString {
+                            append(item.title)
+                            append("\n\n")
+                            append(displayArabic)
+                            if (item.reference.isNotBlank()) {
+                                append("\n\n— ")
+                                append(item.reference)
+                            }
+                            append("\n\nمن تطبيق أذكاري")
+                        }
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, item.title)
+                            putExtra(Intent.EXTRA_TEXT, shareBody)
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "مشاركة الذكر"))
+                    },
+                    modifier = Modifier.testTag("dhikr_share_${item.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Share,
+                        contentDescription = "مشاركة الذكر",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
 
                 // Counter Ring Button (>= 48dp touch target)
                 Box(

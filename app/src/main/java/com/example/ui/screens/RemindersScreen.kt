@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.model.AdhkarPeriod
 import com.example.model.ReminderSlot
@@ -110,7 +111,9 @@ fun RemindersScreen(
     onTestNotification: (AdhkarPeriod) -> Unit,
     onTestMiniNotification: () -> Unit,
     onPermissionResult: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    showBackButton: Boolean = true,
+    bottomNavReserve: Dp = 0.dp
 ) {
     val context = LocalContext.current
     var dialogRequest by remember { mutableStateOf<SlotDialogRequest?>(null) }
@@ -128,14 +131,16 @@ fun RemindersScreen(
             TopAppBar(
                 title = { Text("التنبيهات والغفوة", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("reminders_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "رجوع"
-                        )
+                    if (showBackButton) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("reminders_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "رجوع"
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -149,7 +154,12 @@ fun RemindersScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .widthIn(max = 760.dp),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                top = 16.dp,
+                end = 16.dp,
+                bottom = 16.dp + bottomNavReserve
+            ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (!uiState.permissionHealth.notificationsGranted || !uiState.permissionHealth.exactAlarmsAllowed) {

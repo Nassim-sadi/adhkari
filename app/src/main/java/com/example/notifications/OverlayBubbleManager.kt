@@ -28,8 +28,10 @@ import kotlin.math.abs
  */
 object OverlayBubbleManager {
 
+    private const val AUTO_DISMISS_MS = 25_000L
     private val mainHandler = Handler(Looper.getMainLooper())
     private var currentView: View? = null
+    private var autoDismissRunnable: Runnable? = null
 
     fun showBubble(
         context: Context,
@@ -153,6 +155,9 @@ object OverlayBubbleManager {
                 attachDragAndClickToDismiss(appContext, wm, container, layoutParams)
                 wm.addView(container, layoutParams)
                 currentView = container
+                val dismissTask = Runnable { dismissImmediate(appContext) }
+                autoDismissRunnable = dismissTask
+                mainHandler.postDelayed(dismissTask, AUTO_DISMISS_MS)
             }
         }
 
@@ -174,6 +179,8 @@ object OverlayBubbleManager {
     }
 
     private fun dismissImmediate(context: Context) {
+        autoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+        autoDismissRunnable = null
         val view = currentView ?: return
         currentView = null
         runCatching {

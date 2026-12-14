@@ -93,7 +93,7 @@ object AdhkariNotifications {
         )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_SESSIONS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_adhkari)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -122,7 +122,7 @@ object AdhkariNotifications {
         )
         val isVerse = dhikrText.contains("﴿")
         val builder = NotificationCompat.Builder(context, CHANNEL_MINI)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_adhkari)
             .setContentTitle(if (isVerse) "آية وتدبّر" else "ذِكر عابر")
             .setContentText(dhikrText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(dhikrText))

@@ -13,6 +13,18 @@ enum class AdhkarPeriod(val key: String, val titleAr: String) {
     }
 }
 
+enum class AdhkarCategory(val key: String, val titleAr: String, val subtitleAr: String) {
+    SLEEP("sleep", "أذكار النوم", "حصن المسلم قبل المنام"),
+    POST_PRAYER("post_prayer", "أذكار بعد الصلاة", "الأذكار المسنونة عقب السلام"),
+    WAKING("waking", "أذكار الاستيقاظ", "الذكر عند الاستيقاظ من النوم"),
+    DUAS("duas", "أدعية مختارة", "جوامع الدعاء من القرآن والسنة");
+
+    companion object {
+        fun fromKey(key: String?): AdhkarCategory? =
+            entries.firstOrNull { it.key == key }
+    }
+}
+
 enum class SessionStatus(val labelAr: String) {
     PENDING("لم تبدأ"),
     IN_PROGRESS("قيد القراءة"),
@@ -157,7 +169,8 @@ data class AppSettings(
     val completionChime: Boolean = true,
     val streakRule: StreakRule = StreakRule.ONE_SESSION,
     val themeChoice: ThemeChoice = ThemeChoice.SYSTEM,
-    val preferredViewMode: ReaderViewMode = ReaderViewMode.VERTICAL_LIST
+    val preferredViewMode: ReaderViewMode = ReaderViewMode.VERTICAL_LIST,
+    val onboardingCompleted: Boolean = false
 )
 
 data class DailySessionProgress(

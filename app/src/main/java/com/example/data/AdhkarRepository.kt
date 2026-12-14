@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import com.example.model.AdhkarCategory
 import com.example.model.AdhkarDataset
 import com.example.model.AdhkarPeriod
 import com.example.model.DhikrItem
@@ -23,6 +24,13 @@ class AdhkarRepository(private val context: Context) {
         val dataset = loadDataset()
         return dataset.items
             .filter { it.period == period.key || it.period == "both" }
+            .sortedWith(compareBy<DhikrItem> { it.sortOrder }.thenBy { it.id })
+    }
+
+    fun getItemsForCategory(category: AdhkarCategory): List<DhikrItem> {
+        val dataset = loadDataset()
+        return dataset.items
+            .filter { it.period == category.key }
             .sortedWith(compareBy<DhikrItem> { it.sortOrder }.thenBy { it.id })
     }
 

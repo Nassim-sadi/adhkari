@@ -63,6 +63,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.logic.SessionTracker
+import com.example.model.AdhkarCategory
 import com.example.model.AdhkarPeriod
 import com.example.model.DhikrItem
 import com.example.model.ReaderViewMode
@@ -79,6 +80,7 @@ import kotlinx.coroutines.launch
 fun ReaderScreen(
     uiState: AdhkariUiState,
     period: AdhkarPeriod?,
+    category: AdhkarCategory? = null,
     isRecoveryMode: Boolean,
     activeCelebration: CelebrationEvent?,
     onDismissCelebration: () -> Unit,
@@ -104,18 +106,20 @@ fun ReaderScreen(
 
     val items: List<DhikrItem> = when {
         isRecoveryMode -> uiState.recoveryItems
+        category != null -> uiState.categoryItems[category].orEmpty()
         period == AdhkarPeriod.EVENING -> uiState.eveningItems
         else -> uiState.morningItems
     }
 
     val remainingMap: Map<String, Int> = when {
         isRecoveryMode -> uiState.recoveryRemaining
+        category != null -> uiState.categoryRemaining
         period == AdhkarPeriod.EVENING -> uiState.progress.eveningRemaining
         else -> uiState.progress.morningRemaining
     }
 
     val alreadyComplete = when {
-        isRecoveryMode -> false
+        isRecoveryMode || category != null -> false
         period == AdhkarPeriod.EVENING -> uiState.progress.eveningCompleted
         else -> uiState.progress.morningCompleted
     }
@@ -135,6 +139,7 @@ fun ReaderScreen(
 
     val titleText = when {
         isRecoveryMode -> "استعادة الشعلة (3 أذكار)"
+        category != null -> category.titleAr
         period == AdhkarPeriod.EVENING -> "أذكار المساء"
         else -> "أذكار الصباح"
     }

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,8 +28,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.BatterySaver
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,6 +41,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -53,6 +58,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.ArabicFontChoice
@@ -81,7 +87,11 @@ fun SettingsScreen(
     onStreakRuleChange: (StreakRule) -> Unit,
     onThemeChange: (ThemeChoice) -> Unit,
     onPermissionResult: () -> Unit,
-    onBack: () -> Unit
+    onExportBackup: (Uri) -> Unit,
+    onImportBackup: (Uri) -> Unit,
+    onBack: () -> Unit,
+    showBackButton: Boolean = true,
+    bottomNavReserve: Dp = 0.dp
 ) {
     val context = LocalContext.current
     val settings = uiState.settings
@@ -92,6 +102,16 @@ fun SettingsScreen(
     ) {
         onPermissionResult()
     }
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) onExportBackup(uri)
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportBackup(uri)
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -99,14 +119,16 @@ fun SettingsScreen(
             TopAppBar(
                 title = { Text("الإعدادات", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("settings_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "رجوع"
-                        )
+                    if (showBackButton) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("settings_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "رجوع"
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -120,7 +142,12 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .widthIn(max = 760.dp),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                top = 16.dp,
+                end = 16.dp,
+                bottom = 16.dp + bottomNavReserve
+            ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Typography & Live Arabic Preview
@@ -366,6 +393,50 @@ fun SettingsScreen(
                         onClick = { PermissionHealthHelper.openOverlayPermissionSettings(context) },
                         testTag = "health_overlay_tile"
                     )
+                }
+            }
+
+            // Local Backup & Restore (Zero-Permission SAF)
+            item {
+                SettingsSectionCard(title = "النسخ الاحتياطي والاستعادة") {
+                    Text(
+                        text = "احفظ نسخة محلية من سلسلتك اليومية وأذكار المسبحة المخصصة وإعداداتك لاستعادتها على أي جهاز.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = { exportBackupLauncher.launch("adhkari_backup.json") },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("export_backup_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Upload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("تصدير نسخة")
+                        }
+                        OutlinedButton(
+                            onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("import_backup_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("استعادة")
+                        }
+                    }
                 }
             }
 

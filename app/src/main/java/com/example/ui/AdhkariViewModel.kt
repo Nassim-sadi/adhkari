@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -16,6 +17,7 @@ import com.example.logic.DailyResetCalculator
 import com.example.logic.SessionTracker
 import com.example.logic.StreakEngine
 import com.example.logic.TasbihEngine
+import com.example.model.AdhkarCategory
 import com.example.model.AdhkarPeriod
 import com.example.model.AppSettings
 import com.example.model.ArabicFontChoice
@@ -37,6 +39,7 @@ import com.example.notifications.NotificationScheduler
 import com.example.notifications.OverlayBubbleManager
 import com.example.notifications.PermissionHealthHelper
 import com.example.notifications.PermissionHealthState
+import com.example.widget.AdhkariWidget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,6 +59,10 @@ data class AdhkariUiState(
     val morningItems: List<DhikrItem> = emptyList(),
     val eveningItems: List<DhikrItem> = emptyList(),
     val recoveryItems: List<DhikrItem> = emptyList(),
+    val categoryItems: Map<AdhkarCategory, List<DhikrItem>> = emptyMap(),
+    val categoryCounts: Map<AdhkarCategory, Int> = emptyMap(),
+    val activeCategory: AdhkarCategory? = null,
+    val categoryRemaining: Map<String, Int> = emptyMap(),
     val settings: AppSettings = AppSettings(),
     val streakState: StreakState = StreakState(),
     val effectiveStreak: Int = 0,
@@ -106,6 +113,8 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     private val _snackbarEvents = MutableSharedFlow<String>()
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
 
+    private val logicalDayRefreshTick = MutableStateFlow(0)
+
     @Volatile
     private var pendingEnableOverlayAfterGrant = false
 
@@ -119,6 +128,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             val morning = repository.getItemsForPeriod(AdhkarPeriod.MORNING)
             val evening = repository.getItemsForPeriod(AdhkarPeriod.EVENING)
             val recovery = repository.getRecoveryItems()
+            val categories = AdhkarCategory.entries.associateWith { repository.getItemsForCategory(it) }
             val health = PermissionHealthHelper.checkHealth(appContext)
 
             _uiState.update {
@@ -126,6 +136,8 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                     morningItems = morning,
                     eveningItems = evening,
                     recoveryItems = recovery,
+                    categoryItems = categories,
+                    categoryCounts = categories.mapValues { entry -> entry.value.size },
                     recoveryRemaining = SessionTracker.buildInitialRemainingMap(recovery),
                     permissionHealth = health
                 )
@@ -135,14 +147,21 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             val initialConfig = storage.getReminderConfigSnapshot()
             val initialProgress = storage.getProgressSnapshot()
             NotificationScheduler.syncAllAlarms(appContext, initialConfig, initialProgress)
+            AdhkariWidget.requestUpdate(appContext)
 
             combine(
-                storage.settingsFlow,
-                storage.streakFlow,
-                storage.progressFlow,
-                storage.reminderConfigFlow,
-                storage.tasbihFlow
-            ) { settings, streak, progress, reminders, tasbih ->
+                combine(
+                    storage.settingsFlow,
+                    storage.streakFlow,
+                    storage.progressFlow,
+                    storage.reminderConfigFlow,
+                    storage.tasbihFlow
+                ) { settings, streak, progress, reminders, tasbih ->
+                    Triple(settings, streak, Triple(progress, reminders, tasbih))
+                },
+                logicalDayRefreshTick
+            ) { (settings, streak, triple), _ ->
+                val (progress, reminders, tasbih) = triple
                 val today = DailyResetCalculator.logicalDateFor()
                 val normalizedProgress = if (progress.logicalDate == today) {
                     progress
@@ -220,6 +239,19 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun refreshLogicalDayIfNeeded() {
+        val today = DailyResetCalculator.logicalDateFor()
+        if (today != _uiState.value.logicalDate) {
+            logicalDayRefreshTick.value += 1
+            viewModelScope.launch(Dispatchers.IO) {
+                val config = storage.getReminderConfigSnapshot()
+                val progress = storage.getProgressSnapshot()
+                NotificationScheduler.syncAllAlarms(appContext, config, progress)
+                AdhkariWidget.requestUpdate(appContext)
+            }
+        }
+    }
+
     fun tapDhikr(period: AdhkarPeriod, item: DhikrItem) {
         viewModelScope.launch(Dispatchers.IO) {
             val state = _uiState.value
@@ -275,7 +307,70 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             }
             storage.saveProgress(updated)
             NotificationScheduler.syncAllAlarms(appContext, _uiState.value.reminderConfig, updated)
+            AdhkariWidget.requestUpdate(appContext)
             _snackbarEvents.emit("تمت إعادة ضبط ${period.titleAr}")
+        }
+    }
+
+    fun startCategorySession(category: AdhkarCategory) {
+        val items = _uiState.value.categoryItems[category].orEmpty()
+        _uiState.update {
+            it.copy(
+                activeCategory = category,
+                categoryRemaining = SessionTracker.buildInitialRemainingMap(items)
+            )
+        }
+    }
+
+    fun tapCategoryDhikr(item: DhikrItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = _uiState.value
+            val cat = state.activeCategory ?: return@launch
+            val items = state.categoryItems[cat].orEmpty()
+            val updatedMap = SessionTracker.decrementItem(item, state.categoryRemaining)
+            _uiState.update { it.copy(categoryRemaining = updatedMap) }
+            if (SessionTracker.isSessionComplete(items, updatedMap, alreadyMarkedComplete = false)) {
+                playChimeIfEnabled()
+                _celebrationEvents.emit(
+                    CelebrationEvent(
+                        titleAr = "تقبل الله! أتممت ${cat.titleAr}",
+                        subtitleAr = "بارك الله فيك وكتب لك أجر الذكر وحفظك بحفظه.",
+                        streakCount = state.effectiveStreak,
+                        isDoubleToday = false
+                    )
+                )
+            }
+        }
+    }
+
+    fun markCategoryRemainingDone() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = _uiState.value
+            val cat = state.activeCategory ?: return@launch
+            val items = state.categoryItems[cat].orEmpty()
+            val updatedMap = SessionTracker.markAllRemainingDone(items, state.categoryRemaining)
+            _uiState.update { it.copy(categoryRemaining = updatedMap) }
+            playChimeIfEnabled()
+            _celebrationEvents.emit(
+                CelebrationEvent(
+                    titleAr = "تقبل الله! أتممت ${cat.titleAr}",
+                    subtitleAr = "بارك الله فيك وكتب لك أجر الذكر وحفظك بحفظه.",
+                    streakCount = state.effectiveStreak,
+                    isDoubleToday = false
+                )
+            )
+        }
+    }
+
+    fun resetCategorySession() {
+        val state = _uiState.value
+        val cat = state.activeCategory ?: return
+        val items = state.categoryItems[cat].orEmpty()
+        _uiState.update {
+            it.copy(categoryRemaining = SessionTracker.buildInitialRemainingMap(items))
+        }
+        viewModelScope.launch {
+            _snackbarEvents.emit("تمت إعادة ضبط ${cat.titleAr}")
         }
     }
 
@@ -296,6 +391,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                 val today = DailyResetCalculator.logicalDateFor()
                 val newStreak = StreakEngine.onQuickRecoveryCompleted(state.streakState, today)
                 storage.saveStreak(newStreak)
+                AdhkariWidget.requestUpdate(appContext)
                 playChimeIfEnabled()
                 _celebrationEvents.emit(
                     CelebrationEvent(
@@ -346,6 +442,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             )
             storage.saveReminderConfig(updatedConfig)
             NotificationScheduler.syncAllAlarms(appContext, updatedConfig, nextProgress)
+            AdhkariWidget.requestUpdate(appContext)
 
             playChimeIfEnabled()
             val doubleToday = nextProgress.morningCompleted && nextProgress.eveningCompleted
@@ -363,6 +460,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             )
         } else {
             storage.saveProgress(nextProgress)
+            AdhkariWidget.requestUpdate(appContext)
         }
     }
 
@@ -602,6 +700,41 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     fun setStreakRule(rule: StreakRule) = updateSetting { it.copy(streakRule = rule) }
     fun setThemeChoice(theme: ThemeChoice) = updateSetting { it.copy(themeChoice = theme) }
     fun setViewMode(mode: ReaderViewMode) = updateSetting { it.copy(preferredViewMode = mode) }
+    fun completeOnboarding() = updateSetting { it.copy(onboardingCompleted = true) }
+
+    fun exportBackupToUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val json = storage.exportBackupJson()
+                appContext.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(json.toByteArray(Charsets.UTF_8))
+                } ?: error("تعذر فتح ملف التصدير")
+            }.onSuccess {
+                _snackbarEvents.emit("تم تصدير النسخة الاحتياطية بنجاح")
+            }.onFailure {
+                _snackbarEvents.emit("تعذر تصدير النسخة الاحتياطية")
+            }
+        }
+    }
+
+    fun importBackupFromUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val raw = appContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                } ?: error("تعذر قراءة الملف")
+                storage.importBackupJson(raw).getOrThrow()
+                val config = storage.getReminderConfigSnapshot()
+                val progress = storage.getProgressSnapshot()
+                NotificationScheduler.syncAllAlarms(appContext, config, progress)
+                AdhkariWidget.requestUpdate(appContext)
+            }.onSuccess {
+                _snackbarEvents.emit("تمت استعادة النسخة الاحتياطية بنجاح")
+            }.onFailure {
+                _snackbarEvents.emit("ملف النسخة الاحتياطية غير صالح")
+            }
+        }
+    }
 
     private fun updateSetting(transform: (AppSettings) -> AppSettings) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -631,6 +764,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         }
         viewModelScope.launch(Dispatchers.IO) {
             storage.saveTasbihState(outcome.updatedState)
+            AdhkariWidget.requestUpdate(appContext)
             if (outcome.completedRoundNow) {
                 val target = outcome.updatedState.activePreset.targetCount
                 _snackbarEvents.emit("تقبل الله! أتممت دورة ($target)")
@@ -644,6 +778,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(tasbihState = updated) }
         viewModelScope.launch(Dispatchers.IO) {
             storage.saveTasbihState(updated)
+            AdhkariWidget.requestUpdate(appContext)
         }
     }
 
@@ -652,6 +787,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(tasbihState = updated) }
         viewModelScope.launch(Dispatchers.IO) {
             storage.saveTasbihState(updated)
+            AdhkariWidget.requestUpdate(appContext)
         }
     }
 
@@ -660,6 +796,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(tasbihState = updated) }
         viewModelScope.launch(Dispatchers.IO) {
             storage.saveTasbihState(updated)
+            AdhkariWidget.requestUpdate(appContext)
             _snackbarEvents.emit("تمت إعادة ضبط عداد الدورات")
         }
     }

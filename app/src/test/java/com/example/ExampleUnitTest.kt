@@ -132,6 +132,10 @@ class ExampleUnitTest {
         assertTrue(dataset.miniAdhkar.isNotEmpty())
         assertTrue(morning.any { it.id == "morning_asbahna" })
         assertTrue(evening.any { it.id == "evening_amsayna" })
+        assertTrue(dataset.items.any { it.period == "sleep" })
+        assertTrue(dataset.items.any { it.period == "post_prayer" })
+        assertTrue(dataset.items.any { it.period == "waking" })
+        assertTrue(dataset.items.any { it.period == "duas" })
         assertTrue(dataset.items.all { it.arabic.isNotBlank() && it.arabicPlain.isNotBlank() && it.targetCount >= 1 })
     }
 

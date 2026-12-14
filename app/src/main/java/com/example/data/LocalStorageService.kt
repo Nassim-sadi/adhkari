@@ -47,6 +47,7 @@ class LocalStorageService(private val context: Context) {
         val STREAK_RULE = stringPreferencesKey("streak_rule")
         val THEME_CHOICE = stringPreferencesKey("theme_choice")
         val PREFERRED_VIEW_MODE = stringPreferencesKey("preferred_view_mode")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
 
         val STREAK_CURRENT = intPreferencesKey("streak_current")
         val STREAK_BEST = intPreferencesKey("streak_best")
@@ -79,7 +80,8 @@ class LocalStorageService(private val context: Context) {
             completionChime = prefs[Keys.COMPLETION_CHIME] ?: true,
             streakRule = StreakRule.fromId(prefs[Keys.STREAK_RULE]),
             themeChoice = ThemeChoice.fromId(prefs[Keys.THEME_CHOICE]),
-            preferredViewMode = ReaderViewMode.fromId(prefs[Keys.PREFERRED_VIEW_MODE])
+            preferredViewMode = ReaderViewMode.fromId(prefs[Keys.PREFERRED_VIEW_MODE]),
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false
         )
     }
 
@@ -144,6 +146,7 @@ class LocalStorageService(private val context: Context) {
             prefs[Keys.STREAK_RULE] = updated.streakRule.id
             prefs[Keys.THEME_CHOICE] = updated.themeChoice.id
             prefs[Keys.PREFERRED_VIEW_MODE] = updated.preferredViewMode.id
+            prefs[Keys.ONBOARDING_COMPLETED] = updated.onboardingCompleted
         }
     }
 
@@ -197,6 +200,94 @@ class LocalStorageService(private val context: Context) {
             prefs[Keys.MINI_ROTATION_INDEX] = (current + 1) % listSize
         }
         return chosen
+    }
+
+    suspend fun exportBackupJson(): String {
+        val settings = getSettingsSnapshot()
+        val streak = getStreakSnapshot()
+        val reminders = getReminderConfigSnapshot()
+        val tasbih = getTasbihSnapshot()
+
+        val root = JSONObject()
+        root.put("backupVersion", 1)
+        root.put("exportedAtMillis", System.currentTimeMillis())
+
+        root.put(
+            "settings",
+            JSONObject().apply {
+                put("fontChoice", settings.fontChoice.id)
+                put("fontSizeSp", settings.fontSizeSp.toDouble())
+                put("lineHeightMultiplier", settings.lineHeightMultiplier.toDouble())
+                put("showTashkeel", settings.showTashkeel)
+                put("showReferences", settings.showReferences)
+                put("tapAnywhereToCount", settings.tapAnywhereToCount)
+                put("autoAdvanceOnComplete", settings.autoAdvanceOnComplete)
+                put("hapticOnTap", settings.hapticOnTap)
+                put("completionChime", settings.completionChime)
+                put("streakRule", settings.streakRule.id)
+                put("themeChoice", settings.themeChoice.id)
+                put("preferredViewMode", settings.preferredViewMode.id)
+                put("onboardingCompleted", settings.onboardingCompleted)
+            }
+        )
+        root.put(
+            "streak",
+            JSONObject().apply {
+                put("currentStreak", streak.currentStreak)
+                put("bestStreak", streak.bestStreak)
+                streak.lastActiveLogicalDate?.let { put("lastActiveLogicalDate", it) }
+                streak.lastDoubleLogicalDate?.let { put("lastDoubleLogicalDate", it) }
+            }
+        )
+        root.put("reminders", JSONObject(encodeReminderConfig(reminders)))
+        root.put("tasbih", JSONObject(encodeTasbihState(tasbih)))
+        return root.toString(2)
+    }
+
+    suspend fun importBackupJson(rawJson: String): Result<Unit> = runCatching {
+        val root = JSONObject(rawJson)
+        require(root.has("settings") || root.has("streak") || root.has("tasbih")) {
+            "ملف النسخة الاحتياطية غير صالح"
+        }
+
+        root.optJSONObject("settings")?.let { s ->
+            updateSettings { current ->
+                current.copy(
+                    fontChoice = ArabicFontChoice.fromId(s.optString("fontChoice", current.fontChoice.id)),
+                    fontSizeSp = s.optDouble("fontSizeSp", current.fontSizeSp.toDouble()).toFloat().coerceIn(16f, 34f),
+                    lineHeightMultiplier = s.optDouble("lineHeightMultiplier", current.lineHeightMultiplier.toDouble()).toFloat().coerceIn(1.35f, 2.25f),
+                    showTashkeel = s.optBoolean("showTashkeel", current.showTashkeel),
+                    showReferences = s.optBoolean("showReferences", current.showReferences),
+                    tapAnywhereToCount = s.optBoolean("tapAnywhereToCount", current.tapAnywhereToCount),
+                    autoAdvanceOnComplete = s.optBoolean("autoAdvanceOnComplete", current.autoAdvanceOnComplete),
+                    hapticOnTap = s.optBoolean("hapticOnTap", current.hapticOnTap),
+                    completionChime = s.optBoolean("completionChime", current.completionChime),
+                    streakRule = StreakRule.fromId(s.optString("streakRule", current.streakRule.id)),
+                    themeChoice = ThemeChoice.fromId(s.optString("themeChoice", current.themeChoice.id)),
+                    preferredViewMode = ReaderViewMode.fromId(s.optString("preferredViewMode", current.preferredViewMode.id)),
+                    onboardingCompleted = true
+                )
+            }
+        }
+
+        root.optJSONObject("streak")?.let { st ->
+            saveStreak(
+                StreakState(
+                    currentStreak = st.optInt("currentStreak", 0).coerceAtLeast(0),
+                    bestStreak = st.optInt("bestStreak", 0).coerceAtLeast(0),
+                    lastActiveLogicalDate = st.optString("lastActiveLogicalDate").ifBlank { null },
+                    lastDoubleLogicalDate = st.optString("lastDoubleLogicalDate").ifBlank { null }
+                )
+            )
+        }
+
+        root.optJSONObject("reminders")?.let { remObj ->
+            saveReminderConfig(decodeReminderConfig(remObj.toString()))
+        }
+
+        root.optJSONObject("tasbih")?.let { tasObj ->
+            saveTasbihState(decodeTasbihState(tasObj.toString()))
+        }
     }
 
     private fun encodeIntMap(map: Map<String, Int>): String {

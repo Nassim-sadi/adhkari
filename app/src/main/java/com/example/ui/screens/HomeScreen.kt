@@ -29,12 +29,15 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Mosque
 import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Snooze
 import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.WbTwilight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -64,7 +67,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.model.AdhkarCategory
 import com.example.model.AdhkarPeriod
 import com.example.model.SessionStatus
 import com.example.model.SnoozeEntry
@@ -84,14 +89,14 @@ import java.util.Locale
 fun HomeScreen(
     uiState: AdhkariUiState,
     onOpenReader: (AdhkarPeriod) -> Unit,
+    onOpenCategory: (AdhkarCategory) -> Unit,
     onOpenRecovery: () -> Unit,
     onOpenMisbaha: () -> Unit,
-    onOpenReminders: () -> Unit,
-    onOpenSettings: () -> Unit,
     onSnoozeMinutes: (AdhkarPeriod, Int) -> Unit,
     onSnoozePickTime: (AdhkarPeriod, Int, Int) -> Unit,
     onCancelSnooze: (SnoozeEntry) -> Unit,
-    onPermissionResult: () -> Unit
+    onPermissionResult: () -> Unit,
+    bottomNavReserve: Dp = 0.dp
 ) {
     val context = LocalContext.current
     var timePickerPeriod by remember { mutableStateOf<AdhkarPeriod?>(null) }
@@ -119,26 +124,6 @@ fun HomeScreen(
                         )
                     }
                 },
-                actions = {
-                    IconButton(
-                        onClick = onOpenReminders,
-                        modifier = Modifier.testTag("home_reminders_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Notifications,
-                            contentDescription = "التنبيهات"
-                        )
-                    }
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.testTag("home_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = "الإعدادات"
-                        )
-                    }
-                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
@@ -156,7 +141,12 @@ fun HomeScreen(
                     .fillMaxSize()
                     .widthIn(max = 900.dp)
                     .align(Alignment.TopCenter),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    top = 12.dp,
+                    end = 16.dp,
+                    bottom = 16.dp + bottomNavReserve
+                ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 item {
@@ -295,6 +285,13 @@ fun HomeScreen(
                         todayCount = uiState.tasbihState.todayCount,
                         totalAllTime = uiState.tasbihState.totalAllTimeCount,
                         onOpenMisbaha = onOpenMisbaha
+                    )
+                }
+
+                item {
+                    ExtraCategoriesSection(
+                        categoryCounts = uiState.categoryCounts,
+                        onOpenCategory = onOpenCategory
                     )
                 }
 
@@ -651,6 +648,94 @@ private fun MisbahaHomeCard(
                         tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(16.dp)
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExtraCategoriesSection(
+    categoryCounts: Map<AdhkarCategory, Int>,
+    onOpenCategory: (AdhkarCategory) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = "أذكار وأدعية يومية",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+        val rows = AdhkarCategory.entries.chunked(2)
+        rows.forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                rowItems.forEach { category ->
+                    val count = categoryCounts[category] ?: 0
+                    val (icon, accent) = when (category) {
+                        AdhkarCategory.SLEEP -> Icons.Outlined.Bedtime to EveningTeal
+                        AdhkarCategory.POST_PRAYER -> Icons.Outlined.Mosque to MaterialTheme.colorScheme.primary
+                        AdhkarCategory.WAKING -> Icons.Outlined.WbTwilight to MorningGold
+                        AdhkarCategory.DUAS -> Icons.Outlined.AutoAwesome to MaterialTheme.colorScheme.secondary
+                    }
+                    Card(
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("category_card_${category.key}")
+                            .clickable { onOpenCategory(category) },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = accent.copy(alpha = 0.14f)
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier
+                                            .padding(8.dp)
+                                            .size(20.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "$count أذكار",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = category.titleAr,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = category.subtitleAr,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

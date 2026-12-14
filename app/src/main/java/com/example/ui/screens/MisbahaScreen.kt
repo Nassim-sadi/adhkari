@@ -76,6 +76,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.logic.SequenceStageInfo
@@ -104,7 +105,9 @@ fun MisbahaScreen(
     onUpdateCustomPreset: (presetId: String, phraseAr: String, subtitleAr: String, targetCount: Int) -> Unit,
     onDeleteCustomPreset: (presetId: String) -> Unit,
     onToggleHaptic: (Boolean) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    showBackButton: Boolean = true,
+    bottomNavReserve: Dp = 0.dp
 ) {
     // Keep screen awake during Tasbih
     val view = LocalView.current
@@ -142,14 +145,16 @@ fun MisbahaScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("misbaha_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "رجوع"
-                        )
+                    if (showBackButton) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("misbaha_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "رجوع"
+                            )
+                        }
                     }
                 },
                 actions = {
@@ -199,7 +204,7 @@ fun MisbahaScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .navigationBarsPadding()
+                .then(if (bottomNavReserve == 0.dp) Modifier.navigationBarsPadding() else Modifier)
         ) {
             val isWide = maxWidth >= 620.dp
 
@@ -209,7 +214,7 @@ fun MisbahaScreen(
                         .fillMaxSize()
                         .widthIn(max = 1040.dp)
                         .align(Alignment.Center)
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        .padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 12.dp + bottomNavReserve),
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -337,6 +342,10 @@ fun MisbahaScreen(
                                 onUndoTap()
                             }
                         )
+
+                        if (bottomNavReserve > 0.dp) {
+                            Spacer(modifier = Modifier.height(bottomNavReserve))
+                        }
                     }
                 }
             }
