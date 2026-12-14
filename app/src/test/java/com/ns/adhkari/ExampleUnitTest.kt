@@ -1,0 +1,313 @@
+package com.ns.adhkari
+
+import com.ns.adhkari.logic.DailyResetCalculator
+import com.ns.adhkari.logic.SessionTracker
+import com.ns.adhkari.logic.StreakEngine
+import com.ns.adhkari.model.AdhkarPeriod
+import com.ns.adhkari.model.CompanionMood
+import com.ns.adhkari.model.DailySessionProgress
+import com.ns.adhkari.model.DhikrItem
+import com.ns.adhkari.model.StreakRule
+import com.ns.adhkari.model.StreakState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Calendar
+import java.util.TimeZone
+
+class ExampleUnitTest {
+
+    @Test
+    fun `daily reset uses 0300 AM cutoff`() {
+        val tz = TimeZone.getTimeZone("UTC")
+        val beforeCutoff = Calendar.getInstance(tz).apply {
+            set(2026, Calendar.DECEMBER, 14, 2, 59, 0)
+        }.timeInMillis
+        val afterCutoff = Calendar.getInstance(tz).apply {
+            set(2026, Calendar.DECEMBER, 14, 3, 1, 0)
+        }.timeInMillis
+
+        assertEquals("2026-12-13", DailyResetCalculator.logicalDateFor(beforeCutoff, tz))
+        assertEquals("2026-12-14", DailyResetCalculator.logicalDateFor(afterCutoff, tz))
+    }
+
+    @Test
+    fun `streak avoids double counting on reset and recompletion`() {
+        val today = "2026-12-14"
+        val initialStreak = StreakState(
+            currentStreak = 4,
+            bestStreak = 4,
+            lastActiveLogicalDate = "2026-12-13"
+        )
+        val firstOutcome = StreakEngine.onSessionCompleted(
+            streakState = initialStreak,
+            progress = DailySessionProgress(logicalDate = today),
+            period = AdhkarPeriod.MORNING,
+            rule = StreakRule.ONE_SESSION,
+            todayLogicalDate = today
+        )
+        assertTrue(firstOutcome.streakIncremented)
+        assertEquals(5, firstOutcome.updatedStreak.currentStreak)
+
+        // Reset Morning and complete again on same logical day -> must stay 5
+        val resetProgress = firstOutcome.updatedProgress.copy(morningCompleted = false)
+        val secondOutcome = StreakEngine.onSessionCompleted(
+            streakState = firstOutcome.updatedStreak,
+            progress = resetProgress,
+            period = AdhkarPeriod.MORNING,
+            rule = StreakRule.ONE_SESSION,
+            todayLogicalDate = today
+        )
+        assertFalse(secondOutcome.streakIncremented)
+        assertEquals(5, secondOutcome.updatedStreak.currentStreak)
+    }
+
+    @Test
+    fun `seven day progressive companion mood transitions accurately`() {
+        val today = "2026-12-14"
+        val emptyProgress = DailySessionProgress(logicalDate = today)
+
+        val oneDayMissed = StreakEngine.evaluateCompanion(
+            StreakState(currentStreak = 3, bestStreak = 5, lastActiveLogicalDate = "2026-12-12"),
+            emptyProgress,
+            StreakRule.ONE_SESSION,
+            today
+        )
+        assertEquals(CompanionMood.GRACE_EMBER, oneDayMissed.mood)
+
+        val twoDaysMissed = StreakEngine.evaluateCompanion(
+            StreakState(currentStreak = 3, bestStreak = 5, lastActiveLogicalDate = "2026-12-11"),
+            emptyProgress,
+            StreakRule.ONE_SESSION,
+            today
+        )
+        assertEquals(CompanionMood.SAD_SMOKE, twoDaysMissed.mood)
+
+        val fourDaysMissed = StreakEngine.evaluateCompanion(
+            StreakState(currentStreak = 3, bestStreak = 5, lastActiveLogicalDate = "2026-12-09"),
+            emptyProgress,
+            StreakRule.ONE_SESSION,
+            today
+        )
+        assertEquals(CompanionMood.TEARY_ASH, fourDaysMissed.mood)
+
+        val sixDaysMissed = StreakEngine.evaluateCompanion(
+            StreakState(currentStreak = 3, bestStreak = 5, lastActiveLogicalDate = "2026-12-07"),
+            emptyProgress,
+            StreakRule.ONE_SESSION,
+            today
+        )
+        assertEquals(CompanionMood.CRYING_COLD, sixDaysMissed.mood)
+        assertTrue(sixDaysMissed.canStartQuickRecovery)
+    }
+
+    @Test
+    fun `session tracker decrements and completes remaining`() {
+        val items = listOf(
+            DhikrItem("a", "both", "أ", "أ", "أ", "", "", "", targetCount = 3, sortOrder = 1),
+            DhikrItem("b", "both", "ب", "ب", "ب", "", "", "", targetCount = 1, sortOrder = 2)
+        )
+        val map1 = SessionTracker.decrementItem(items[0], emptyMap())
+        assertEquals(2, SessionTracker.remainingFor(items[0], map1))
+        val mapDone = SessionTracker.markAllRemainingDone(items, map1)
+        assertTrue(SessionTracker.isSessionComplete(items, mapDone, alreadyMarkedComplete = false))
+    }
+
+    @Test
+    fun `bundled adhkar json parses cleanly with morning evening and recovery items`() {
+        val candidates = listOf(
+            java.io.File("src/main/assets/data/adhkar.json"),
+            java.io.File("app/src/main/assets/data/adhkar.json")
+        )
+        val jsonFile = candidates.first { it.exists() }
+        val dataset = com.ns.adhkari.data.AdhkarRepository.parseDataset(jsonFile.readText())
+        val morning = dataset.items.filter { it.period == "morning" || it.period == "both" }
+        val evening = dataset.items.filter { it.period == "evening" || it.period == "both" }
+        val recovery = dataset.items.filter { it.isRecoveryCore }
+
+        assertTrue(morning.size >= 18)
+        assertTrue(evening.size >= 18)
+        assertEquals(3, recovery.size)
+        assertTrue(dataset.miniAdhkar.isNotEmpty())
+        assertTrue(morning.any { it.id == "morning_asbahna" })
+        assertTrue(evening.any { it.id == "evening_amsayna" })
+        assertTrue(dataset.items.any { it.period == "sleep" })
+        assertTrue(dataset.items.any { it.period == "post_prayer" })
+        assertTrue(dataset.items.any { it.period == "waking" })
+        assertTrue(dataset.items.any { it.period == "duas" })
+        assertTrue(dataset.items.all { it.arabic.isNotBlank() && it.arabicPlain.isNotBlank() && it.targetCount >= 1 })
+    }
+
+    @Test
+    fun `hourly random trigger respects active window and 24h mode`() {
+        val insideWindow = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 14, 10, 15, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val nextInside = com.ns.adhkari.notifications.NotificationScheduler.nextHourlyTriggerMillis(
+            intervalMinutes = 60,
+            startHour = 8,
+            endHour = 22,
+            nowMillis = insideWindow
+        )
+        val insideResult = Calendar.getInstance().apply { timeInMillis = nextInside }
+        assertEquals(11, insideResult.get(Calendar.HOUR_OF_DAY))
+        assertEquals(15, insideResult.get(Calendar.MINUTE))
+
+        val beforeWindow = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 14, 5, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val nextMorning = com.ns.adhkari.notifications.NotificationScheduler.nextHourlyTriggerMillis(
+            intervalMinutes = 60,
+            startHour = 8,
+            endHour = 22,
+            nowMillis = beforeWindow
+        )
+        val morningResult = Calendar.getInstance().apply { timeInMillis = nextMorning }
+        assertEquals(14, morningResult.get(Calendar.DAY_OF_MONTH))
+        assertEquals(8, morningResult.get(Calendar.HOUR_OF_DAY))
+        assertEquals(0, morningResult.get(Calendar.MINUTE))
+
+        val lateNight = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 14, 21, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val nextDayMorning = com.ns.adhkari.notifications.NotificationScheduler.nextHourlyTriggerMillis(
+            intervalMinutes = 60,
+            startHour = 8,
+            endHour = 22,
+            nowMillis = lateNight
+        )
+        val nextDayResult = Calendar.getInstance().apply { timeInMillis = nextDayMorning }
+        assertEquals(15, nextDayResult.get(Calendar.DAY_OF_MONTH))
+        assertEquals(8, nextDayResult.get(Calendar.HOUR_OF_DAY))
+        assertEquals(0, nextDayResult.get(Calendar.MINUTE))
+
+        val mode24h = com.ns.adhkari.notifications.NotificationScheduler.nextHourlyTriggerMillis(
+            intervalMinutes = 60,
+            startHour = 0,
+            endHour = 24,
+            nowMillis = lateNight
+        )
+        val mode24hResult = Calendar.getInstance().apply { timeInMillis = mode24h }
+        assertEquals(22, mode24hResult.get(Calendar.HOUR_OF_DAY))
+        assertEquals(30, mode24hResult.get(Calendar.MINUTE))
+    }
+
+    @Test
+    fun `tasbih engine completes round at target wraps smoothly and supports custom presets`() {
+        val today = "2026-12-14"
+        var state = com.ns.adhkari.logic.TasbihEngine.onSelectPreset(
+            com.ns.adhkari.model.TasbihState(todayLogicalDate = today),
+            "tasbih_subhanallah"
+        )
+
+        // Tap 32 times -> not completed yet
+        repeat(32) {
+            val outcome = com.ns.adhkari.logic.TasbihEngine.onTap(state, today)
+            assertFalse(outcome.completedRoundNow)
+            state = outcome.updatedState
+        }
+        assertEquals(32, state.currentCount)
+        assertEquals(0, state.completedRounds)
+
+        // Tap 33rd -> hits 33/33 milestone
+        val milestone = com.ns.adhkari.logic.TasbihEngine.onTap(state, today)
+        assertTrue(milestone.completedRoundNow)
+        state = milestone.updatedState
+        assertEquals(33, state.currentCount)
+        assertEquals(1, state.completedRounds)
+        assertEquals(33, state.todayCount)
+
+        // Tap 34th -> starts next round at 1
+        val nextRound = com.ns.adhkari.logic.TasbihEngine.onTap(state, today)
+        assertFalse(nextRound.completedRoundNow)
+        state = nextRound.updatedState
+        assertEquals(1, state.currentCount)
+        assertEquals(1, state.completedRounds)
+        assertEquals(34, state.todayCount)
+
+        // Undo brings currentCount back to 0 and decrements todayCount
+        state = com.ns.adhkari.logic.TasbihEngine.onUndo(state, today)
+        assertEquals(0, state.currentCount)
+        assertEquals(33, state.todayCount)
+
+        // Add, update, and delete custom preset
+        state = com.ns.adhkari.logic.TasbihEngine.onAddCustomPreset(
+            state = state,
+            phraseAr = "سبحان الله وبحمده",
+            subtitleAr = "مائة مرة",
+            targetCount = 100
+        )
+        val added = state.activePreset
+        assertTrue(added.isCustom)
+        assertEquals(100, added.targetCount)
+
+        state = com.ns.adhkari.logic.TasbihEngine.onUpdateCustomPreset(
+            state = state,
+            presetId = added.id,
+            phraseAr = "سبحان الله وبحمده سبحان الله العظيم",
+            subtitleAr = "مفتوح",
+            targetCount = 0
+        )
+        assertEquals(0, state.activePreset.targetCount)
+
+        state = com.ns.adhkari.logic.TasbihEngine.onDeleteCustomPreset(state, added.id)
+        assertFalse(state.presets.any { it.id == added.id })
+    }
+
+    @Test
+    fun `post prayer 33 plus 33 plus 33 plus 1 sequence advances through all 4 stages to 100`() {
+        val today = "2026-12-14"
+        var state = com.ns.adhkari.model.TasbihState(todayLogicalDate = today)
+        assertEquals(com.ns.adhkari.model.TasbihState.POST_PRAYER_SEQUENCE_ID, state.activePreset.id)
+
+        // Stage 1: 33x SubhanAllah
+        repeat(32) {
+            val o = com.ns.adhkari.logic.TasbihEngine.onTap(state, today)
+            assertFalse(o.stageCompletedNow)
+            assertFalse(o.completedRoundNow)
+            state = o.updatedState
+        }
+        val endStage1 = com.ns.adhkari.logic.TasbihEngine.onTap(state, today)
+        assertTrue(endStage1.stageCompletedNow)
+        assertFalse(endStage1.completedRoundNow)
+        state = endStage1.updatedState
+        val stage1Info = com.ns.adhkari.logic.TasbihEngine.resolveSequenceStage(state.activePreset, state.currentCount)!!
+        assertEquals(0, stage1Info.stageIndex)
+        assertEquals(33, stage1Info.stepCount)
+        assertTrue(stage1Info.isStepComplete)
+
+        // Tap 34 transitions into Stage 2: Alhamdulillah (1/33)
+        val startStage2 = com.ns.adhkari.logic.TasbihEngine.onTap(state, today)
+        assertFalse(startStage2.stageCompletedNow)
+        state = startStage2.updatedState
+        val stage2Info = com.ns.adhkari.logic.TasbihEngine.resolveSequenceStage(state.activePreset, state.currentCount)!!
+        assertEquals(1, stage2Info.stageIndex)
+        assertEquals(1, stage2Info.stepCount)
+
+        // Finish Stage 2 (remaining 32) + Stage 3 (33) -> total 99
+        repeat(32 + 33) {
+            state = com.ns.adhkari.logic.TasbihEngine.onTap(state, today).updatedState
+        }
+        assertEquals(99, state.currentCount)
+        val stage3Info = com.ns.adhkari.logic.TasbihEngine.resolveSequenceStage(state.activePreset, state.currentCount)!!
+        assertEquals(2, stage3Info.stageIndex)
+        assertEquals(33, stage3Info.stepCount)
+        assertTrue(stage3Info.isStepComplete)
+
+        // Tap 100 completes Stage 4 (1/1 La ilaha illAllah) and full round!
+        val completion = com.ns.adhkari.logic.TasbihEngine.onTap(state, today)
+        assertTrue(completion.completedRoundNow)
+        assertFalse(completion.stageCompletedNow)
+        state = completion.updatedState
+        assertEquals(100, state.currentCount)
+        assertEquals(1, state.completedRounds)
+        val stage4Info = com.ns.adhkari.logic.TasbihEngine.resolveSequenceStage(state.activePreset, state.currentCount)!!
+        assertEquals(3, stage4Info.stageIndex)
+        assertEquals(1, stage4Info.stepCount)
+        assertEquals(1, stage4Info.stepTarget)
+    }
+}

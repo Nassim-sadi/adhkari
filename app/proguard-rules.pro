@@ -8,11 +8,11 @@
 }
 
 # Moshi generated JsonAdapters and model classes
--keepclassmembers class com.example.model.** {
+-keepclassmembers class com.ns.adhkari.model.** {
     <init>(...);
 }
--keep class com.example.model.*JsonAdapter { *; }
+-keep class com.ns.adhkari.model.*JsonAdapter { *; }
 
 # Keep BroadcastReceivers referenced in AndroidManifest.xml
--keep class com.example.notifications.** { *; }
--keep class com.example.widget.** { *; }
+-keep class com.ns.adhkari.notifications.** { *; }
+-keep class com.ns.adhkari.widget.** { *; }
