@@ -1,0 +1,449 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Swipe
+import androidx.compose.material.icons.outlined.ViewAgenda
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.logic.SessionTracker
+import com.example.model.AdhkarPeriod
+import com.example.model.DhikrItem
+import com.example.model.ReaderViewMode
+import com.example.ui.AdhkariUiState
+import com.example.ui.CelebrationEvent
+import com.example.ui.components.CelebrationOverlay
+import com.example.ui.components.DhikrCard
+import com.example.ui.theme.DoneGreen
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReaderScreen(
+    uiState: AdhkariUiState,
+    period: AdhkarPeriod?,
+    isRecoveryMode: Boolean,
+    activeCelebration: CelebrationEvent?,
+    onDismissCelebration: () -> Unit,
+    onTapItem: (DhikrItem) -> Unit,
+    onMarkItemDone: (DhikrItem) -> Unit,
+    onMarkRemainingDone: () -> Unit,
+    onResetSession: () -> Unit,
+    onToggleViewMode: (ReaderViewMode) -> Unit,
+    onBack: () -> Unit
+) {
+    // Keep screen awake while reading Adhkar
+    val view = LocalView.current
+    DisposableEffect(Unit) {
+        view.keepScreenOn = true
+        onDispose {
+            view.keepScreenOn = false
+        }
+    }
+
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    var showResetDialog by remember { mutableStateOf(false) }
+
+    val items: List<DhikrItem> = when {
+        isRecoveryMode -> uiState.recoveryItems
+        period == AdhkarPeriod.EVENING -> uiState.eveningItems
+        else -> uiState.morningItems
+    }
+
+    val remainingMap: Map<String, Int> = when {
+        isRecoveryMode -> uiState.recoveryRemaining
+        period == AdhkarPeriod.EVENING -> uiState.progress.eveningRemaining
+        else -> uiState.progress.morningRemaining
+    }
+
+    val alreadyComplete = when {
+        isRecoveryMode -> false
+        period == AdhkarPeriod.EVENING -> uiState.progress.eveningCompleted
+        else -> uiState.progress.morningCompleted
+    }
+
+    val effectiveRemainingMap = remember(items, remainingMap, alreadyComplete) {
+        if (alreadyComplete) {
+            items.associate { it.id to 0 }
+        } else {
+            remainingMap
+        }
+    }
+
+    val doneCount = SessionTracker.completedItemCount(items, effectiveRemainingMap)
+    val totalCount = items.size
+    val progressFraction = SessionTracker.progressFraction(items, effectiveRemainingMap, alreadyComplete)
+    val viewMode = if (isRecoveryMode) ReaderViewMode.SINGLE_CARD_SWIPE else uiState.settings.preferredViewMode
+
+    val titleText = when {
+        isRecoveryMode -> "استعادة الشعلة (3 أذكار)"
+        period == AdhkarPeriod.EVENING -> "أذكار المساء"
+        else -> "أذكار الصباح"
+    }
+
+    val listState = rememberLazyListState()
+    val pagerState = rememberPagerState(pageCount = { items.size.coerceAtLeast(1) })
+    var lastPage by remember { mutableIntStateOf(0) }
+
+    // Hybrid tracking in Single-Card Swipe mode: swiping deliberately past a 1x item marks it done
+    LaunchedEffect(pagerState, items, viewMode) {
+        if (viewMode == ReaderViewMode.SINGLE_CARD_SWIPE && !isRecoveryMode) {
+            snapshotFlow { pagerState.currentPage }.collect { currentPage ->
+                if (currentPage > lastPage && lastPage in items.indices) {
+                    val prevItem = items[lastPage]
+                    val rem = SessionTracker.remainingFor(prevItem, effectiveRemainingMap)
+                    if (prevItem.targetCount == 1 && rem == 1) {
+                        onMarkItemDone(prevItem)
+                    }
+                }
+                lastPage = currentPage
+            }
+        }
+    }
+
+    fun handleTap(index: Int, item: DhikrItem) {
+        if (uiState.settings.hapticOnTap) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+        val currentRem = SessionTracker.remainingFor(item, effectiveRemainingMap)
+        val willCompleteCard = currentRem == 1
+        onTapItem(item)
+
+        if (willCompleteCard && uiState.settings.autoAdvanceOnComplete) {
+            scope.launch {
+                delay(220)
+                val nextIndex = index + 1
+                if (nextIndex < items.size) {
+                    if (viewMode == ReaderViewMode.SINGLE_CARD_SWIPE) {
+                        pagerState.animateScrollToPage(nextIndex)
+                    } else {
+                        listState.animateScrollToItem(nextIndex)
+                    }
+                }
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                text = titleText,
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            Text(
+                                text = "$doneCount / $totalCount",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("reader_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "رجوع"
+                            )
+                        }
+                    },
+                    actions = {
+                        if (!isRecoveryMode) {
+                            IconButton(
+                                onClick = {
+                                    val next = if (viewMode == ReaderViewMode.VERTICAL_LIST) {
+                                        ReaderViewMode.SINGLE_CARD_SWIPE
+                                    } else {
+                                        ReaderViewMode.VERTICAL_LIST
+                                    }
+                                    onToggleViewMode(next)
+                                },
+                                modifier = Modifier.testTag("reader_view_mode_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (viewMode == ReaderViewMode.VERTICAL_LIST) {
+                                        Icons.Outlined.Swipe
+                                    } else {
+                                        Icons.Outlined.ViewAgenda
+                                    },
+                                    contentDescription = "تبديل طريقة العرض"
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { showResetDialog = true },
+                                modifier = Modifier.testTag("reader_reset_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "إعادة ضبط الجلسة"
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    )
+                )
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                LinearProgressIndicator(
+                    progress = { progressFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp),
+                    color = if (progressFraction >= 1f) DoneGreen else MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                )
+
+                if (items.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("لا توجد أذكار محملة")
+                    }
+                } else if (viewMode == ReaderViewMode.VERTICAL_LIST) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 760.dp)
+                            .align(Alignment.CenterHorizontally),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+                            val rem = SessionTracker.remainingFor(item, effectiveRemainingMap)
+                            DhikrCard(
+                                item = item,
+                                remaining = rem,
+                                settings = uiState.settings,
+                                onTapCount = { handleTap(index, item) }
+                            )
+                        }
+
+                        if (!isRecoveryMode && doneCount < totalCount) {
+                            item {
+                                FilledTonalButton(
+                                    onClick = {
+                                        if (uiState.settings.hapticOnTap) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                        onMarkRemainingDone()
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("mark_remaining_done_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DoneAll,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("أتممت الباقي غيباً (إتمام الجلسة)")
+                                }
+                            }
+                        }
+
+                        item { Spacer(modifier = Modifier.height(24.dp)) }
+                    }
+                } else {
+                    // Single-Card Swipe Pager Mode
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 760.dp)
+                            .align(Alignment.CenterHorizontally)
+                            .navigationBarsPadding()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            pageSpacing = 12.dp
+                        ) { page ->
+                            val item = items[page]
+                            val rem = SessionTracker.remainingFor(item, effectiveRemainingMap)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                DhikrCard(
+                                    item = item,
+                                    remaining = rem,
+                                    settings = uiState.settings,
+                                    onTapCount = { handleTap(page, item) },
+                                    isPagerCard = true
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        val prev = (pagerState.currentPage - 1).coerceAtLeast(0)
+                                        pagerState.animateScrollToPage(prev)
+                                    }
+                                },
+                                enabled = pagerState.currentPage > 0,
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text("السابق")
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = "${pagerState.currentPage + 1} من $totalCount",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                )
+                            }
+
+                            if (pagerState.currentPage < items.lastIndex) {
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                                        }
+                                    },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text("التالي")
+                                }
+                            } else if (!isRecoveryMode && doneCount < totalCount) {
+                                Button(
+                                    onClick = onMarkRemainingDone,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("mark_remaining_done_pager_button")
+                                ) {
+                                    Text("إتمام الكل")
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.width(72.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (activeCelebration != null) {
+            CelebrationOverlay(
+                event = activeCelebration,
+                onDismiss = onDismissCelebration
+            )
+        }
+    }
+
+    if (showResetDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetDialog = false },
+            title = { Text("إعادة ضبط العداد؟") },
+            text = { Text("سيتم تصفير عدادات هذه الجلسة لتتمكن من قراءتها من جديد.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onResetSession()
+                        showResetDialog = false
+                    }
+                ) {
+                    Text("إعادة ضبط")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetDialog = false }) {
+                    Text("إلغاء")
+                }
+            }
+        )
+    }
+}
