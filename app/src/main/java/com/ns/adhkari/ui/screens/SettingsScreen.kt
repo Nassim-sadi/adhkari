@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -51,6 +52,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -137,22 +142,32 @@ fun SettingsScreen(
             )
         }
     ) { innerPadding ->
-        LazyColumn(
+        var draftFontSize by remember(settings.fontSizeSp) { mutableFloatStateOf(settings.fontSizeSp) }
+        var draftLineHeight by remember(settings.lineHeightMultiplier) {
+            mutableFloatStateOf(settings.lineHeightMultiplier)
+        }
+
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .widthIn(max = 760.dp),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                top = 16.dp,
-                end = 16.dp,
-                bottom = 16.dp + bottomNavReserve
-            ),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Typography & Live Arabic Preview
-            item {
-                SettingsSectionCard(title = "الخط والقراءة") {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 760.dp)
+                    .align(Alignment.TopCenter),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    top = 16.dp,
+                    end = 16.dp,
+                    bottom = 16.dp + bottomNavReserve
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // Typography & Live Arabic Preview
+                item(key = "typography_section", contentType = "settings_section") {
+                    SettingsSectionCard(title = "الخط والقراءة") {
                     Text(
                         text = "نوع الخط العربي",
                         style = MaterialTheme.typography.labelLarge,
@@ -187,8 +202,8 @@ fun SettingsScreen(
                         Text(
                             text = sampleText,
                             fontFamily = settings.fontChoice.toFontFamily(),
-                            fontSize = settings.fontSizeSp.sp,
-                            lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
+                            fontSize = draftFontSize.sp,
+                            lineHeight = (draftFontSize * draftLineHeight).sp,
                             modifier = Modifier.padding(16.dp)
                         )
                     }
@@ -200,11 +215,12 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text("حجم الخط", style = MaterialTheme.typography.bodyLarge)
-                            Text("${settings.fontSizeSp.roundToInt()}", fontWeight = FontWeight.Bold)
+                            Text("${draftFontSize.roundToInt()}", fontWeight = FontWeight.Bold)
                         }
                         Slider(
-                            value = settings.fontSizeSp,
-                            onValueChange = onFontSizeChange,
+                            value = draftFontSize,
+                            onValueChange = { draftFontSize = it },
+                            onValueChangeFinished = { onFontSizeChange(draftFontSize) },
                             valueRange = 16f..34f,
                             steps = 8
                         )
@@ -218,13 +234,14 @@ fun SettingsScreen(
                         ) {
                             Text("تباعد الأسطر", style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                String.format("%.2fx", settings.lineHeightMultiplier),
+                                String.format("%.2fx", draftLineHeight),
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Slider(
-                            value = settings.lineHeightMultiplier,
-                            onValueChange = onLineHeightChange,
+                            value = draftLineHeight,
+                            onValueChange = { draftLineHeight = it },
+                            onValueChangeFinished = { onLineHeightChange(draftLineHeight) },
                             valueRange = 1.35f..2.25f,
                             steps = 8
                         )
@@ -246,7 +263,7 @@ fun SettingsScreen(
             }
 
             // Behavior & Streak Rule
-            item {
+            item(key = "behavior_section", contentType = "settings_section") {
                 SettingsSectionCard(title = "السلوك والتفاعل") {
                     SettingsSwitchRow(
                         title = "النقر في أي مكان بالبطاقة للعد",
@@ -307,7 +324,7 @@ fun SettingsScreen(
             }
 
             // Appearance (Light / Dark / Pure OLED Black)
-            item {
+            item(key = "appearance_section", contentType = "settings_section") {
                 SettingsSectionCard(title = "المظهر") {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -326,7 +343,7 @@ fun SettingsScreen(
             }
 
             // Android System & Permissions Health Check
-            item {
+            item(key = "health_section", contentType = "settings_section") {
                 SettingsSectionCard(title = "فحص صحة النظام والأذونات") {
                     Text(
                         text = "تحقق من إعدادات أندرويد لضمان وصول التذكيرات في وقتها الدقيق حتى في وضع السكون.",
@@ -397,7 +414,7 @@ fun SettingsScreen(
             }
 
             // Local Backup & Restore (Zero-Permission SAF)
-            item {
+            item(key = "backup_section", contentType = "settings_section") {
                 SettingsSectionCard(title = "النسخ الاحتياطي والاستعادة") {
                     Text(
                         text = "احفظ نسخة محلية من سلسلتك اليومية وأذكار المسبحة المخصصة وإعداداتك لاستعادتها على أي جهاز.",
@@ -440,7 +457,10 @@ fun SettingsScreen(
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(20.dp)) }
+                item(key = "settings_bottom_spacer", contentType = "spacer") {
+                    Spacer(modifier = Modifier.height(20.dp))
+                }
+            }
         }
     }
 }

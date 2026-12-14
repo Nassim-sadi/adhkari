@@ -4,13 +4,20 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,7 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -64,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -84,7 +92,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     uiState: AdhkariUiState,
@@ -130,12 +138,12 @@ fun HomeScreen(
             )
         }
     ) { innerPadding ->
-        BoxWithConstraints(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            val isWide = maxWidth >= 620.dp
+            val categoryRows = remember { AdhkarCategory.entries.chunked(2) }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -149,7 +157,7 @@ fun HomeScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                item {
+                item(key = "companion_banner", contentType = "companion_banner") {
                     StreakCompanionBanner(
                         effectiveStreak = uiState.effectiveStreak,
                         bestStreak = uiState.streakState.bestStreak,
@@ -161,14 +169,16 @@ fun HomeScreen(
                 }
 
                 if (!uiState.permissionHealth.notificationsGranted) {
-                    item {
+                    item(key = "notif_warning", contentType = "notif_warning") {
                         Card(
                             shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = AmberWarning.copy(alpha = 0.14f)
                             ),
                             border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.45f)),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem()
                         ) {
                             Row(
                                 modifier = Modifier
@@ -211,75 +221,80 @@ fun HomeScreen(
                     }
                 }
 
-                item {
-                    val morningSnooze = uiState.reminderConfig.activeSnoozes
-                        .firstOrNull { it.period == AdhkarPeriod.MORNING }
-                    val eveningSnooze = uiState.reminderConfig.activeSnoozes
-                        .firstOrNull { it.period == AdhkarPeriod.EVENING }
+                item(key = "sessions_section", contentType = "sessions_section") {
+                    val morningSnooze = remember(uiState.reminderConfig.activeSnoozes) {
+                        uiState.reminderConfig.activeSnoozes.firstOrNull { it.period == AdhkarPeriod.MORNING }
+                    }
+                    val eveningSnooze = remember(uiState.reminderConfig.activeSnoozes) {
+                        uiState.reminderConfig.activeSnoozes.firstOrNull { it.period == AdhkarPeriod.EVENING }
+                    }
 
-                    if (isWide) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            SessionActionCard(
-                                period = AdhkarPeriod.MORNING,
-                                itemCount = uiState.morningItems.size,
-                                minutesLeft = uiState.morningMinutesLeft,
-                                progressFraction = uiState.morningProgressFraction,
-                                status = uiState.morningStatus,
-                                activeSnooze = morningSnooze,
-                                onOpenReader = { onOpenReader(AdhkarPeriod.MORNING) },
-                                onSnoozeMinutes = { onSnoozeMinutes(AdhkarPeriod.MORNING, it) },
-                                onOpenTimePicker = { timePickerPeriod = AdhkarPeriod.MORNING },
-                                onCancelSnooze = onCancelSnooze,
-                                modifier = Modifier.weight(1f)
-                            )
-                            SessionActionCard(
-                                period = AdhkarPeriod.EVENING,
-                                itemCount = uiState.eveningItems.size,
-                                minutesLeft = uiState.eveningMinutesLeft,
-                                progressFraction = uiState.eveningProgressFraction,
-                                status = uiState.eveningStatus,
-                                activeSnooze = eveningSnooze,
-                                onOpenReader = { onOpenReader(AdhkarPeriod.EVENING) },
-                                onSnoozeMinutes = { onSnoozeMinutes(AdhkarPeriod.EVENING, it) },
-                                onOpenTimePicker = { timePickerPeriod = AdhkarPeriod.EVENING },
-                                onCancelSnooze = onCancelSnooze,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            SessionActionCard(
-                                period = AdhkarPeriod.MORNING,
-                                itemCount = uiState.morningItems.size,
-                                minutesLeft = uiState.morningMinutesLeft,
-                                progressFraction = uiState.morningProgressFraction,
-                                status = uiState.morningStatus,
-                                activeSnooze = morningSnooze,
-                                onOpenReader = { onOpenReader(AdhkarPeriod.MORNING) },
-                                onSnoozeMinutes = { onSnoozeMinutes(AdhkarPeriod.MORNING, it) },
-                                onOpenTimePicker = { timePickerPeriod = AdhkarPeriod.MORNING },
-                                onCancelSnooze = onCancelSnooze
-                            )
-                            SessionActionCard(
-                                period = AdhkarPeriod.EVENING,
-                                itemCount = uiState.eveningItems.size,
-                                minutesLeft = uiState.eveningMinutesLeft,
-                                progressFraction = uiState.eveningProgressFraction,
-                                status = uiState.eveningStatus,
-                                activeSnooze = eveningSnooze,
-                                onOpenReader = { onOpenReader(AdhkarPeriod.EVENING) },
-                                onSnoozeMinutes = { onSnoozeMinutes(AdhkarPeriod.EVENING, it) },
-                                onOpenTimePicker = { timePickerPeriod = AdhkarPeriod.EVENING },
-                                onCancelSnooze = onCancelSnooze
-                            )
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val isWide = maxWidth >= 600.dp
+                        if (isWide) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                SessionActionCard(
+                                    period = AdhkarPeriod.MORNING,
+                                    itemCount = uiState.morningItems.size,
+                                    minutesLeft = uiState.morningMinutesLeft,
+                                    progressFraction = uiState.morningProgressFraction,
+                                    status = uiState.morningStatus,
+                                    activeSnooze = morningSnooze,
+                                    onOpenReader = { onOpenReader(AdhkarPeriod.MORNING) },
+                                    onSnoozeMinutes = { onSnoozeMinutes(AdhkarPeriod.MORNING, it) },
+                                    onOpenTimePicker = { timePickerPeriod = AdhkarPeriod.MORNING },
+                                    onCancelSnooze = onCancelSnooze,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                SessionActionCard(
+                                    period = AdhkarPeriod.EVENING,
+                                    itemCount = uiState.eveningItems.size,
+                                    minutesLeft = uiState.eveningMinutesLeft,
+                                    progressFraction = uiState.eveningProgressFraction,
+                                    status = uiState.eveningStatus,
+                                    activeSnooze = eveningSnooze,
+                                    onOpenReader = { onOpenReader(AdhkarPeriod.EVENING) },
+                                    onSnoozeMinutes = { onSnoozeMinutes(AdhkarPeriod.EVENING, it) },
+                                    onOpenTimePicker = { timePickerPeriod = AdhkarPeriod.EVENING },
+                                    onCancelSnooze = onCancelSnooze,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                SessionActionCard(
+                                    period = AdhkarPeriod.MORNING,
+                                    itemCount = uiState.morningItems.size,
+                                    minutesLeft = uiState.morningMinutesLeft,
+                                    progressFraction = uiState.morningProgressFraction,
+                                    status = uiState.morningStatus,
+                                    activeSnooze = morningSnooze,
+                                    onOpenReader = { onOpenReader(AdhkarPeriod.MORNING) },
+                                    onSnoozeMinutes = { onSnoozeMinutes(AdhkarPeriod.MORNING, it) },
+                                    onOpenTimePicker = { timePickerPeriod = AdhkarPeriod.MORNING },
+                                    onCancelSnooze = onCancelSnooze
+                                )
+                                SessionActionCard(
+                                    period = AdhkarPeriod.EVENING,
+                                    itemCount = uiState.eveningItems.size,
+                                    minutesLeft = uiState.eveningMinutesLeft,
+                                    progressFraction = uiState.eveningProgressFraction,
+                                    status = uiState.eveningStatus,
+                                    activeSnooze = eveningSnooze,
+                                    onOpenReader = { onOpenReader(AdhkarPeriod.EVENING) },
+                                    onSnoozeMinutes = { onSnoozeMinutes(AdhkarPeriod.EVENING, it) },
+                                    onOpenTimePicker = { timePickerPeriod = AdhkarPeriod.EVENING },
+                                    onCancelSnooze = onCancelSnooze
+                                )
+                            }
                         }
                     }
                 }
 
-                item {
+                item(key = "misbaha_card", contentType = "misbaha_card") {
                     MisbahaHomeCard(
                         activePhrase = uiState.tasbihState.activePreset.phraseAr,
                         todayCount = uiState.tasbihState.todayCount,
@@ -288,14 +303,31 @@ fun HomeScreen(
                     )
                 }
 
-                item {
-                    ExtraCategoriesSection(
+                item(key = "categories_header", contentType = "section_header") {
+                    Text(
+                        text = "أذكار وأدعية يومية",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
+
+                itemsIndexed(
+                    items = categoryRows,
+                    key = { idx, _ -> "category_row_$idx" },
+                    contentType = { _, _ -> "category_row" }
+                ) { _, rowItems ->
+                    CategoryRow(
+                        rowItems = rowItems,
                         categoryCounts = uiState.categoryCounts,
                         onOpenCategory = onOpenCategory
                     )
                 }
 
-                item { Spacer(modifier = Modifier.height(12.dp)) }
+                item(key = "bottom_spacer", contentType = "spacer") {
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
             }
         }
     }
@@ -329,6 +361,7 @@ fun HomeScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SessionActionCard(
     period: AdhkarPeriod,
@@ -345,12 +378,32 @@ private fun SessionActionCard(
 ) {
     val isMorning = period == AdhkarPeriod.MORNING
     val accent = if (isMorning) MorningGold else EveningTeal
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val cardScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.985f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "session_card_scale"
+    )
+    val animatedProgress by animateFloatAsState(
+        targetValue = progressFraction.coerceIn(0f, 1f),
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "session_progress"
+    )
 
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = cardScale
+                scaleY = cardScale
+            }
             .testTag("session_card_${period.key}")
-            .clickable(onClick = onOpenReader),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onOpenReader
+            ),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
@@ -461,7 +514,7 @@ private fun SessionActionCard(
                 }
 
                 LinearProgressIndicator(
-                    progress = { progressFraction },
+                    progress = { animatedProgress },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(8.dp)
@@ -518,18 +571,18 @@ private fun SessionActionCard(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Snooze,
                             contentDescription = "تأجيل",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier
+                                .size(18.dp)
+                                .align(Alignment.CenterVertically)
                         )
                         QuickSnoozeChip(label = "+15د", onClick = { onSnoozeMinutes(15) })
                         QuickSnoozeChip(label = "+30د", onClick = { onSnoozeMinutes(30) })
@@ -570,11 +623,26 @@ private fun MisbahaHomeCard(
     totalAllTime: Long,
     onOpenMisbaha: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val cardScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.985f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "misbaha_home_scale"
+    )
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = cardScale
+                scaleY = cardScale
+            }
             .testTag("home_misbaha_card")
-            .clickable(onClick = onOpenMisbaha),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onOpenMisbaha
+            ),
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f))
@@ -655,86 +723,90 @@ private fun MisbahaHomeCard(
 }
 
 @Composable
-private fun ExtraCategoriesSection(
+private fun CategoryRow(
+    rowItems: List<AdhkarCategory>,
     categoryCounts: Map<AdhkarCategory, Int>,
     onOpenCategory: (AdhkarCategory) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = "أذكار وأدعية يومية",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        )
-        val rows = AdhkarCategory.entries.chunked(2)
-        rows.forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                rowItems.forEach { category ->
-                    val count = categoryCounts[category] ?: 0
-                    val (icon, accent) = when (category) {
-                        AdhkarCategory.SLEEP -> Icons.Outlined.Bedtime to EveningTeal
-                        AdhkarCategory.POST_PRAYER -> Icons.Outlined.Mosque to MaterialTheme.colorScheme.primary
-                        AdhkarCategory.WAKING -> Icons.Outlined.WbTwilight to MorningGold
-                        AdhkarCategory.DUAS -> Icons.Outlined.AutoAwesome to MaterialTheme.colorScheme.secondary
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        rowItems.forEach { category ->
+            val count = categoryCounts[category] ?: 0
+            val (icon, accent) = when (category) {
+                AdhkarCategory.SLEEP -> Icons.Outlined.Bedtime to EveningTeal
+                AdhkarCategory.POST_PRAYER -> Icons.Outlined.Mosque to MaterialTheme.colorScheme.primary
+                AdhkarCategory.WAKING -> Icons.Outlined.WbTwilight to MorningGold
+                AdhkarCategory.DUAS -> Icons.Outlined.AutoAwesome to MaterialTheme.colorScheme.secondary
+            }
+            val interactionSource = remember(category.key) { MutableInteractionSource() }
+            val isPressed by interactionSource.collectIsPressedAsState()
+            val cardScale by animateFloatAsState(
+                targetValue = if (isPressed) 0.975f else 1f,
+                animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                label = "cat_scale_${category.key}"
+            )
+            Card(
+                modifier = Modifier
+                    .weight(1f)
+                    .graphicsLayer {
+                        scaleX = cardScale
+                        scaleY = cardScale
                     }
-                    Card(
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("category_card_${category.key}")
-                            .clickable { onOpenCategory(category) },
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+                    .testTag("category_card_${category.key}")
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = androidx.compose.material3.ripple(),
+                        onClick = { onOpenCategory(category) }
+                    ),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = accent.copy(alpha = 0.14f)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = accent.copy(alpha = 0.14f)
-                                ) {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = null,
-                                        tint = accent,
-                                        modifier = Modifier
-                                            .padding(8.dp)
-                                            .size(20.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "$count أذكار",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = category.titleAr,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = category.subtitleAr,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                            }
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier
+                                    .padding(8.dp)
+                                    .size(20.dp)
+                            )
                         }
+                        Text(
+                            text = "$count أذكار",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = category.titleAr,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = category.subtitleAr,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
                     }
                 }
             }

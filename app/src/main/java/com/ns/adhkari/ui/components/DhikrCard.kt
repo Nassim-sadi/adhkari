@@ -1,24 +1,32 @@
 package com.ns.adhkari.ui.components
 
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import android.content.Intent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -32,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -70,7 +80,7 @@ fun DhikrCard(
     } else 1f
     val animatedProgress by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = spring(),
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "dhikr_progress"
     )
 
@@ -82,11 +92,36 @@ fun DhikrCard(
 
     val containerColor by animateColorAsState(
         targetValue = if (isDone) doneContainer else MaterialTheme.colorScheme.surface,
+        animationSpec = tween(durationMillis = 200),
         label = "card_bg"
     )
     val borderColor by animateColorAsState(
         targetValue = if (isDone) DoneGreen.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+        animationSpec = tween(durationMillis = 200),
         label = "card_border"
+    )
+
+    val cardInteraction = remember { MutableInteractionSource() }
+    val isCardPressed by cardInteraction.collectIsPressedAsState()
+    val cardScale by animateFloatAsState(
+        targetValue = if (isCardPressed && !isDone && settings.tapAnywhereToCount) 0.985f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "dhikr_card_press"
+    )
+
+    val counterInteraction = remember { MutableInteractionSource() }
+    val isCounterPressed by counterInteraction.collectIsPressedAsState()
+    val counterScale by animateFloatAsState(
+        targetValue = when {
+            isCounterPressed -> 0.90f
+            isDone -> 1.06f
+            else -> 1f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "dhikr_counter_scale"
     )
 
     val context = LocalContext.current
@@ -94,30 +129,59 @@ fun DhikrCard(
     val displayArabic = if (settings.showTashkeel) item.arabic else item.arabicPlain
     var showVirtueExpanded by remember(item.id) { mutableStateOf(false) }
 
+    val onShareClick = remember(item.id, displayArabic) {
+        {
+            val shareBody = buildString {
+                append(item.title)
+                append("\n\n")
+                append(displayArabic)
+                if (item.reference.isNotBlank()) {
+                    append("\n\n— ")
+                    append(item.reference)
+                }
+                append("\n\nمن تطبيق أذكاري")
+            }
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, item.title)
+                putExtra(Intent.EXTRA_TEXT, shareBody)
+            }
+            context.startActivity(Intent.createChooser(sendIntent, "مشاركة الذكر"))
+        }
+    }
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .then(
-                if (settings.tapAnywhereToCount && !isDone) {
-                    Modifier.clickable(onClick = onTapCount)
-                } else {
-                    Modifier
-                }
-            )
+            .graphicsLayer {
+                scaleX = cardScale
+                scaleY = cardScale
+            }
             .testTag("dhikr_card_${item.id}"),
         shape = RoundedCornerShape(22.dp),
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
-        tonalElevation = if (isDone) 0.dp else 1.dp
+        tonalElevation = 0.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(
+                    if (settings.tapAnywhereToCount && !isDone) {
+                        Modifier.clickable(
+                            interactionSource = cardInteraction,
+                            indication = ripple(),
+                            onClick = onTapCount
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Card Header: Title + Tap-to-count Ring Button
+            // Card Header: Title + Share + Tap-to-count Ring Button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -141,24 +205,7 @@ fun DhikrCard(
                 Spacer(modifier = Modifier.width(4.dp))
 
                 IconButton(
-                    onClick = {
-                        val shareBody = buildString {
-                            append(item.title)
-                            append("\n\n")
-                            append(displayArabic)
-                            if (item.reference.isNotBlank()) {
-                                append("\n\n— ")
-                                append(item.reference)
-                            }
-                            append("\n\nمن تطبيق أذكاري")
-                        }
-                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, item.title)
-                            putExtra(Intent.EXTRA_TEXT, shareBody)
-                        }
-                        context.startActivity(Intent.createChooser(sendIntent, "مشاركة الذكر"))
-                    },
+                    onClick = onShareClick,
                     modifier = Modifier.testTag("dhikr_share_${item.id}")
                 ) {
                     Icon(
@@ -174,8 +221,17 @@ fun DhikrCard(
                     modifier = Modifier
                         .size(58.dp)
                         .minimumInteractiveComponentSize()
+                        .graphicsLayer {
+                            scaleX = counterScale
+                            scaleY = counterScale
+                        }
                         .clip(CircleShape)
-                        .clickable(enabled = !isDone, onClick = onTapCount)
+                        .clickable(
+                            interactionSource = counterInteraction,
+                            indication = ripple(),
+                            enabled = !isDone,
+                            onClick = onTapCount
+                        )
                         .testTag("dhikr_counter_${item.id}"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -264,7 +320,11 @@ fun DhikrCard(
                         }
                     }
 
-                    AnimatedVisibility(visible = showVirtueExpanded && item.virtue.isNotBlank()) {
+                    AnimatedVisibility(
+                        visible = showVirtueExpanded && item.virtue.isNotBlank(),
+                        enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(150))
+                    ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),

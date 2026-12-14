@@ -9,9 +9,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.compose.runtime.Immutable
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
+@Immutable
 data class PermissionHealthState(
     val notificationsGranted: Boolean,
     val exactAlarmsAllowed: Boolean,

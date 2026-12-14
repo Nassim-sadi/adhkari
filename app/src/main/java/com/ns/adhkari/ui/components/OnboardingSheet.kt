@@ -5,6 +5,15 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -100,10 +109,15 @@ fun OnboardingOverlay(
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         repeat(3) { idx ->
+                            val dotWidth by animateDpAsState(
+                                targetValue = if (idx == step) 26.dp else 8.dp,
+                                animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                                label = "onboarding_dot_$idx"
+                            )
                             Box(
                                 modifier = Modifier
                                     .height(8.dp)
-                                    .width(if (idx == step) 26.dp else 8.dp)
+                                    .width(dotWidth)
                                     .clip(CircleShape)
                                     .background(
                                         if (idx == step) {
@@ -131,7 +145,15 @@ fun OnboardingOverlay(
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    AnimatedContent(targetState = step, label = "onboarding_step") { currentStep ->
+                    AnimatedContent(
+                        targetState = step,
+                        transitionSpec = {
+                            val forward = targetState > initialState
+                            (slideInHorizontally(tween(240)) { if (forward) it / 4 else -it / 4 } + fadeIn(tween(200))) togetherWith
+                                (slideOutHorizontally(tween(200)) { if (forward) -it / 4 else it / 4 } + fadeOut(tween(160)))
+                        },
+                        label = "onboarding_step"
+                    ) { currentStep ->
                         when (currentStep) {
                             0 -> OnboardingStepCard(
                                 icon = Icons.Outlined.AutoAwesome,

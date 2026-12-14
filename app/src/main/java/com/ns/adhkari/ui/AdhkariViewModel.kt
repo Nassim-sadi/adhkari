@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ns.adhkari.data.AdhkarRepository
@@ -53,6 +54,7 @@ import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.UUID
 
+@Immutable
 data class AdhkariUiState(
     val isLoading: Boolean = true,
     val logicalDate: String = DailyResetCalculator.logicalDateFor(),
@@ -91,6 +93,7 @@ data class AdhkariUiState(
     val tasbihState: TasbihState = TasbihState()
 )
 
+@Immutable
 data class CelebrationEvent(
     val titleAr: String,
     val subtitleAr: String,

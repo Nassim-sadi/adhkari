@@ -1,9 +1,19 @@
 package com.ns.adhkari.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -59,6 +69,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,9 +77,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -518,6 +530,7 @@ private fun ActiveDhikrDisplayCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -667,11 +680,34 @@ private fun TasbihBeadRingButton(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "tasbih_press_scale"
     )
+    val tapPulse = remember { Animatable(1f) }
+    LaunchedEffect(currentCount) {
+        if (currentCount > 0) {
+            tapPulse.snapTo(0f)
+            tapPulse.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+            )
+        }
+    }
 
     val ringCount = stageInfo?.stepCount ?: currentCount
     val ringTarget = stageInfo?.stepTarget ?: targetCount
     val isWholeRoundDone = targetCount > 0 && currentCount >= targetCount
     val isStepDone = stageInfo?.isStepComplete == true || isWholeRoundDone
+
+    val visualBeadCount = when {
+        ringTarget <= 0 -> 24
+        ringTarget == 1 -> 1
+        ringTarget <= 40 -> ringTarget
+        else -> 36
+    }
+    val unitVectors = remember(visualBeadCount) {
+        List(visualBeadCount) { i ->
+            val angleRad = (-PI / 2.0) + (2.0 * PI * i / visualBeadCount)
+            cos(angleRad).toFloat() to sin(angleRad).toFloat()
+        }
+    }
 
     val primaryColor = MaterialTheme.colorScheme.primary
     val inactiveBeadColor = MaterialTheme.colorScheme.surfaceVariant
@@ -681,10 +717,12 @@ private fun TasbihBeadRingButton(
         } else {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
         },
+        animationSpec = tween(durationMillis = 220),
         label = "center_orb_bg"
     )
     val activeRingStroke by animateColorAsState(
         targetValue = if (isStepDone) DoneGreen else primaryColor,
+        animationSpec = tween(durationMillis = 220),
         label = "center_orb_stroke"
     )
 
@@ -695,19 +733,27 @@ private fun TasbihBeadRingButton(
         Box(
             modifier = Modifier
                 .size(276.dp)
-                .scale(scale),
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                },
             contentAlignment = Alignment.Center
         ) {
-            // Discrete Misbaha Beads Ring (Flat solid colors, no gradients)
+            // Discrete Misbaha Beads Ring + subtle expanding tap halo
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val ringRadius = (size.minDimension / 2f) - 18.dp.toPx()
 
-                val visualBeadCount = when {
-                    ringTarget <= 0 -> 24
-                    ringTarget == 1 -> 1
-                    ringTarget <= 40 -> ringTarget
-                    else -> 36
+                val pulseProgress = tapPulse.value
+                if (pulseProgress < 1f) {
+                    val haloRadius = 102.dp.toPx() + (ringRadius - 102.dp.toPx()) * pulseProgress
+                    val haloColor = if (isStepDone) DoneGreen else primaryColor
+                    drawCircle(
+                        color = haloColor.copy(alpha = (1f - pulseProgress) * 0.35f),
+                        radius = haloRadius,
+                        center = center,
+                        style = Stroke(width = 3.dp.toPx())
+                    )
                 }
 
                 val filledBeads = when {
@@ -726,9 +772,9 @@ private fun TasbihBeadRingButton(
                 }
 
                 for (i in 0 until visualBeadCount) {
-                    val angleRad = (-PI / 2.0) + (2.0 * PI * i / visualBeadCount)
-                    val bx = center.x + (ringRadius * cos(angleRad)).toFloat()
-                    val by = center.y + (ringRadius * sin(angleRad)).toFloat()
+                    val (ux, uy) = unitVectors[i]
+                    val bx = center.x + ringRadius * ux
+                    val by = center.y + ringRadius * uy
 
                     val isHeadBead = i == activeBeadIndex
                     val isLit = if (ringTarget <= 0) isHeadBead else i < filledBeads
@@ -776,13 +822,22 @@ private fun TasbihBeadRingButton(
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
-                        text = ringCount.toString(),
-                        fontSize = 54.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isStepDone) DoneGreen else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.testTag("tasbih_count_text")
-                    )
+                    AnimatedContent(
+                        targetState = ringCount,
+                        transitionSpec = {
+                            (slideInVertically(tween(140)) { -it / 4 } + fadeIn(tween(140))) togetherWith
+                                (slideOutVertically(tween(110)) { it / 4 } + fadeOut(tween(110)))
+                        },
+                        label = "tasbih_count_anim"
+                    ) { count ->
+                        Text(
+                            text = count.toString(),
+                            fontSize = 54.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isStepDone) DoneGreen else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("tasbih_count_text")
+                        )
+                    }
 
                     Text(
                         text = when {

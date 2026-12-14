@@ -4,9 +4,18 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -149,28 +158,34 @@ fun RemindersScreen(
             )
         }
     ) { innerPadding ->
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .widthIn(max = 760.dp),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                top = 16.dp,
-                end = 16.dp,
-                bottom = 16.dp + bottomNavReserve
-            ),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            if (!uiState.permissionHealth.notificationsGranted || !uiState.permissionHealth.exactAlarmsAllowed) {
-                item {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = AmberWarning.copy(alpha = 0.14f)
-                        ),
-                        border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.45f))
-                    ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 760.dp)
+                    .align(Alignment.TopCenter),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    top = 16.dp,
+                    end = 16.dp,
+                    bottom = 16.dp + bottomNavReserve
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                if (!uiState.permissionHealth.notificationsGranted || !uiState.permissionHealth.exactAlarmsAllowed) {
+                    item(key = "perm_warning", contentType = "perm_warning") {
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = AmberWarning.copy(alpha = 0.14f)
+                            ),
+                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.45f)),
+                            modifier = Modifier.animateItem()
+                        ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -214,10 +229,10 @@ fun RemindersScreen(
                         }
                     }
                 }
-            }
+                }
 
             // Morning Slots
-            item {
+            item(key = "morning_slots", contentType = "slot_group") {
                 ReminderGroupCard(
                     title = "تنبيهات الصباح",
                     subtitle = "يمكنك إضافة أكثر من موعد (تذكير أساسي + متابعة)",
@@ -233,7 +248,7 @@ fun RemindersScreen(
             }
 
             // Evening Slots
-            item {
+            item(key = "evening_slots", contentType = "slot_group") {
                 ReminderGroupCard(
                     title = "تنبيهات المساء",
                     subtitle = "مواعيد مرنة لأذكار المساء وحفظ الورد اليومي",
@@ -249,7 +264,7 @@ fun RemindersScreen(
             }
 
             // Smart Same-Day Auto-Cancel
-            item {
+            item(key = "smart_auto_cancel", contentType = "switch_card") {
                 Card(
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -287,7 +302,7 @@ fun RemindersScreen(
             }
 
             // Hourly Random Adhkar & Messenger-style Floating Bubble
-            item {
+            item(key = "hourly_random_card", contentType = "hourly_random") {
                 val cfg = uiState.reminderConfig
                 val overlayAllowed = uiState.permissionHealth.overlayAllowed
                 Card(
@@ -342,8 +357,13 @@ fun RemindersScreen(
                             )
                         }
 
-                        if (cfg.hourlyRandomEnabled) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                        AnimatedVisibility(
+                            visible = cfg.hourlyRandomEnabled,
+                            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
+                            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(150))
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
 
                             Text(
                                 text = "التكرار الدوري",
@@ -455,9 +475,10 @@ fun RemindersScreen(
                     }
                 }
             }
+            }
 
             // Daytime Mini-Reminders (Custom Fixed Times)
-            item {
+            item(key = "mini_reminders_card", contentType = "mini_reminders") {
                 Card(
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -491,24 +512,30 @@ fun RemindersScreen(
                             )
                         }
 
-                        if (uiState.reminderConfig.miniRemindersEnabled) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                            uiState.reminderConfig.miniReminderSlots.forEach { slot ->
-                                SlotRow(
-                                    slot = slot,
-                                    canDelete = uiState.reminderConfig.miniReminderSlots.size > 1,
-                                    onToggle = { onToggleMiniSlot(slot.id) },
-                                    onEdit = { dialogRequest = SlotDialogRequest.EditMini(slot) },
-                                    onDelete = { onDeleteMiniSlot(slot.id) }
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = { dialogRequest = SlotDialogRequest.AddMini() },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("إضافة وقت للذكر الخفيف")
+                        AnimatedVisibility(
+                            visible = uiState.reminderConfig.miniRemindersEnabled,
+                            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
+                            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(150))
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                                uiState.reminderConfig.miniReminderSlots.forEach { slot ->
+                                    SlotRow(
+                                        slot = slot,
+                                        canDelete = uiState.reminderConfig.miniReminderSlots.size > 1,
+                                        onToggle = { onToggleMiniSlot(slot.id) },
+                                        onEdit = { dialogRequest = SlotDialogRequest.EditMini(slot) },
+                                        onDelete = { onDeleteMiniSlot(slot.id) }
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { dialogRequest = SlotDialogRequest.AddMini() },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("إضافة وقت للذكر الخفيف")
+                                }
                             }
                         }
                     }
@@ -516,7 +543,7 @@ fun RemindersScreen(
             }
 
             // Active Snoozes + Notification Drawer Actions Test
-            item {
+            item(key = "snooze_test_card", contentType = "snooze_test") {
                 Card(
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -549,8 +576,10 @@ fun RemindersScreen(
                         if (uiState.reminderConfig.activeSnoozes.isNotEmpty()) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                             uiState.reminderConfig.activeSnoozes.forEach { snooze ->
-                                val timeStr = SimpleDateFormat("HH:mm", Locale.US)
-                                    .format(Date(snooze.triggerAtEpochMillis))
+                                val timeStr = remember(snooze.triggerAtEpochMillis) {
+                                    SimpleDateFormat("HH:mm", Locale.US)
+                                        .format(Date(snooze.triggerAtEpochMillis))
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -610,7 +639,10 @@ fun RemindersScreen(
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(20.dp)) }
+                item(key = "reminders_bottom_spacer", contentType = "spacer") {
+                    Spacer(modifier = Modifier.height(20.dp))
+                }
+            }
         }
     }
 

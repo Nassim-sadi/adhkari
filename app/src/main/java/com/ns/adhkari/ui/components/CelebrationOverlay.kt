@@ -2,6 +2,8 @@ package com.ns.adhkari.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,13 +35,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ns.adhkari.ui.CelebrationEvent
+import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
+
+private val BurstParticleColors = listOf(
+    Color(0xFFF59E0B),
+    Color(0xFFFDE047),
+    Color(0xFF34D399),
+    Color(0xFFFB923C)
+)
 
 @Composable
 fun CelebrationOverlay(
@@ -48,10 +59,20 @@ fun CelebrationOverlay(
     modifier: Modifier = Modifier
 ) {
     val burstProgress = remember(event) { Animatable(0f) }
+    val cardScale = remember(event) { Animatable(0.84f) }
     LaunchedEffect(event) {
-        burstProgress.animateTo(
+        launch {
+            burstProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing)
+            )
+        }
+        cardScale.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing)
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
         )
     }
 
@@ -66,12 +87,6 @@ fun CelebrationOverlay(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val progress = burstProgress.value
-            val colors = listOf(
-                Color(0xFFF59E0B),
-                Color(0xFFFDE047),
-                Color(0xFF34D399),
-                Color(0xFFFB923C)
-            )
             val count = 24
             for (i in 0 until count) {
                 val angle = (i * (360f / count)) * (Math.PI / 180.0)
@@ -81,7 +96,7 @@ fun CelebrationOverlay(
                 val y = center.y + (sin(angle) * dist).toFloat()
                 val alpha = (1f - progress).coerceIn(0f, 1f)
                 drawCircle(
-                    color = colors[i % colors.size].copy(alpha = alpha),
+                    color = BurstParticleColors[i % BurstParticleColors.size].copy(alpha = alpha),
                     radius = (12f - 6f * progress).coerceAtLeast(3f),
                     center = Offset(x, y)
                 )
@@ -93,6 +108,11 @@ fun CelebrationOverlay(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer {
+                    val s = cardScale.value
+                    scaleX = s
+                    scaleY = s
+                }
                 .testTag("celebration_dialog")
         ) {
             Column(

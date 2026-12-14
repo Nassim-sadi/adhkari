@@ -1,5 +1,11 @@
 package com.ns.adhkari.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +57,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -132,9 +139,18 @@ fun ReaderScreen(
         }
     }
 
-    val doneCount = SessionTracker.completedItemCount(items, effectiveRemainingMap)
+    val doneCount = remember(items, effectiveRemainingMap) {
+        SessionTracker.completedItemCount(items, effectiveRemainingMap)
+    }
     val totalCount = items.size
-    val progressFraction = SessionTracker.progressFraction(items, effectiveRemainingMap, alreadyComplete)
+    val progressFraction = remember(items, effectiveRemainingMap, alreadyComplete) {
+        SessionTracker.progressFraction(items, effectiveRemainingMap, alreadyComplete)
+    }
+    val animatedHeaderProgress by animateFloatAsState(
+        targetValue = progressFraction.coerceIn(0f, 1f),
+        animationSpec = spring(),
+        label = "reader_header_progress"
+    )
     val viewMode = if (isRecoveryMode) ReaderViewMode.SINGLE_CARD_SWIPE else uiState.settings.preferredViewMode
 
     val titleText = when {
@@ -164,23 +180,30 @@ fun ReaderScreen(
         }
     }
 
-    fun handleTap(index: Int, item: DhikrItem) {
-        if (uiState.settings.hapticOnTap) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        }
-        val currentRem = SessionTracker.remainingFor(item, effectiveRemainingMap)
-        val willCompleteCard = currentRem == 1
-        onTapItem(item)
+    val currentRemainingMap by rememberUpdatedState(effectiveRemainingMap)
+    val currentAutoAdvance by rememberUpdatedState(uiState.settings.autoAdvanceOnComplete)
+    val currentHapticEnabled by rememberUpdatedState(uiState.settings.hapticOnTap)
+    val currentOnTapItem by rememberUpdatedState(onTapItem)
 
-        if (willCompleteCard && uiState.settings.autoAdvanceOnComplete) {
-            scope.launch {
-                delay(220)
-                val nextIndex = index + 1
-                if (nextIndex < items.size) {
-                    if (viewMode == ReaderViewMode.SINGLE_CARD_SWIPE) {
-                        pagerState.animateScrollToPage(nextIndex)
-                    } else {
-                        listState.animateScrollToItem(nextIndex)
+    val handleTap: (Int, DhikrItem) -> Unit = remember(items, viewMode, haptic, scope, listState, pagerState) {
+        { index, item ->
+            if (currentHapticEnabled) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            val currentRem = SessionTracker.remainingFor(item, currentRemainingMap)
+            val willCompleteCard = currentRem == 1
+            currentOnTapItem(item)
+
+            if (willCompleteCard && currentAutoAdvance) {
+                scope.launch {
+                    delay(220)
+                    val nextIndex = index + 1
+                    if (nextIndex < items.size) {
+                        if (viewMode == ReaderViewMode.SINGLE_CARD_SWIPE) {
+                            pagerState.animateScrollToPage(nextIndex)
+                        } else {
+                            listState.animateScrollToItem(nextIndex)
+                        }
                     }
                 }
             }
@@ -262,7 +285,7 @@ fun ReaderScreen(
                     .padding(innerPadding)
             ) {
                 LinearProgressIndicator(
-                    progress = { progressFraction },
+                    progress = { animatedHeaderProgress },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(6.dp),
@@ -287,18 +310,25 @@ fun ReaderScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+                        itemsIndexed(
+                            items = items,
+                            key = { _, item -> item.id },
+                            contentType = { _, _ -> "dhikr_card" }
+                        ) { index, item ->
                             val rem = SessionTracker.remainingFor(item, effectiveRemainingMap)
+                            val onTapThisCard = remember(index, item.id, handleTap) {
+                                { handleTap(index, item) }
+                            }
                             DhikrCard(
                                 item = item,
                                 remaining = rem,
                                 settings = uiState.settings,
-                                onTapCount = { handleTap(index, item) }
+                                onTapCount = onTapThisCard
                             )
                         }
 
                         if (!isRecoveryMode && doneCount < totalCount) {
-                            item {
+                            item(key = "mark_remaining_done", contentType = "action_button") {
                                 FilledTonalButton(
                                     onClick = {
                                         if (uiState.settings.hapticOnTap) {
@@ -322,7 +352,9 @@ fun ReaderScreen(
                             }
                         }
 
-                        item { Spacer(modifier = Modifier.height(24.dp)) }
+                        item(key = "reader_bottom_spacer", contentType = "spacer") {
+                            Spacer(modifier = Modifier.height(24.dp))
+                        }
                     }
                 } else {
                     // Single-Card Swipe Pager Mode
@@ -421,11 +453,17 @@ fun ReaderScreen(
             }
         }
 
-        if (activeCelebration != null) {
-            CelebrationOverlay(
-                event = activeCelebration,
-                onDismiss = onDismissCelebration
-            )
+        AnimatedVisibility(
+            visible = activeCelebration != null,
+            enter = fadeIn(animationSpec = tween(220)),
+            exit = fadeOut(animationSpec = tween(180))
+        ) {
+            activeCelebration?.let { celebration ->
+                CelebrationOverlay(
+                    event = celebration,
+                    onDismiss = onDismissCelebration
+                )
+            }
         }
     }
 

@@ -1,5 +1,6 @@
 package com.ns.adhkari.model
 
+import androidx.compose.runtime.Immutable
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 
@@ -91,6 +92,7 @@ enum class CompanionMood {
     CRYING_COLD
 }
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class DhikrItem(
     val id: String,
@@ -106,12 +108,14 @@ data class DhikrItem(
     val isRecoveryCore: Boolean = false
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class AdhkarDataset(
     @Json(name = "adhkar") val items: List<DhikrItem>,
     val miniAdhkar: List<String> = emptyList()
 )
 
+@Immutable
 data class ReminderSlot(
     val id: String,
     val hour: Int,
@@ -119,12 +123,14 @@ data class ReminderSlot(
     val enabled: Boolean = true
 )
 
+@Immutable
 data class SnoozeEntry(
     val id: String,
     val period: AdhkarPeriod,
     val triggerAtEpochMillis: Long
 )
 
+@Immutable
 data class ReminderConfig(
     val morningSlots: List<ReminderSlot> = defaultMorningSlots(),
     val eveningSlots: List<ReminderSlot> = defaultEveningSlots(),
@@ -157,6 +163,7 @@ data class ReminderConfig(
     }
 }
 
+@Immutable
 data class AppSettings(
     val fontChoice: ArabicFontChoice = ArabicFontChoice.AMIRI,
     val fontSizeSp: Float = 22f,
@@ -173,6 +180,7 @@ data class AppSettings(
     val onboardingCompleted: Boolean = false
 )
 
+@Immutable
 data class DailySessionProgress(
     val logicalDate: String,
     val morningRemaining: Map<String, Int> = emptyMap(),
@@ -183,6 +191,7 @@ data class DailySessionProgress(
     val eveningCountedForStreak: Boolean = false
 )
 
+@Immutable
 data class StreakState(
     val currentStreak: Int = 0,
     val bestStreak: Int = 0,
@@ -190,6 +199,7 @@ data class StreakState(
     val lastDoubleLogicalDate: String? = null
 )
 
+@Immutable
 data class CompanionStatus(
     val mood: CompanionMood,
     val daysMissed: Int,
@@ -199,12 +209,14 @@ data class CompanionStatus(
     val canStartQuickRecovery: Boolean
 )
 
+@Immutable
 data class TasbihStep(
     val phraseAr: String,
     val shortLabelAr: String,
     val count: Int
 )
 
+@Immutable
 data class TasbihPreset(
     val id: String,
     val phraseAr: String,
@@ -216,6 +228,7 @@ data class TasbihPreset(
     val isSequence: Boolean get() = sequenceSteps.isNotEmpty()
 }
 
+@Immutable
 data class TasbihState(
     val presets: List<TasbihPreset> = defaultPresets(),
     val selectedPresetId: String = "tasbih_post_prayer_100",

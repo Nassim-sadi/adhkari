@@ -8,6 +8,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -164,7 +172,31 @@ private fun AdhkariAppRoot(
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
-            startDestination = AdhkariRoutes.MAIN
+            startDestination = AdhkariRoutes.MAIN,
+            enterTransition = {
+                slideInHorizontally(
+                    initialOffsetX = { fullWidth -> fullWidth / 5 },
+                    animationSpec = tween(260, easing = FastOutSlowInEasing)
+                ) + fadeIn(animationSpec = tween(220))
+            },
+            exitTransition = {
+                slideOutHorizontally(
+                    targetOffsetX = { fullWidth -> -fullWidth / 8 },
+                    animationSpec = tween(240, easing = FastOutSlowInEasing)
+                ) + fadeOut(animationSpec = tween(180))
+            },
+            popEnterTransition = {
+                slideInHorizontally(
+                    initialOffsetX = { fullWidth -> -fullWidth / 8 },
+                    animationSpec = tween(240, easing = FastOutSlowInEasing)
+                ) + fadeIn(animationSpec = tween(220))
+            },
+            popExitTransition = {
+                slideOutHorizontally(
+                    targetOffsetX = { fullWidth -> fullWidth / 4 },
+                    animationSpec = tween(240, easing = FastOutSlowInEasing)
+                ) + fadeOut(animationSpec = tween(180))
+            }
         ) {
             composable(AdhkariRoutes.MAIN) {
                 val pagerState = rememberPagerState(initialPage = AdhkariTab.HOME.ordinal) {
@@ -173,38 +205,62 @@ private fun AdhkariAppRoot(
                 val coroutineScope = rememberCoroutineScope()
                 val bottomNavReserve = 96.dp
 
-                BackHandler(enabled = pagerState.currentPage != AdhkariTab.HOME.ordinal) {
-                    coroutineScope.launch {
-                        pagerState.animateScrollToPage(AdhkariTab.HOME.ordinal)
+                val goHome: () -> Unit = remember(pagerState, coroutineScope) {
+                    {
+                        coroutineScope.launch {
+                            pagerState.animateScrollToPage(AdhkariTab.HOME.ordinal)
+                        }
                     }
                 }
+                val goMisbaha: () -> Unit = remember(pagerState, coroutineScope) {
+                    {
+                        coroutineScope.launch {
+                            pagerState.animateScrollToPage(AdhkariTab.MISBAHA.ordinal)
+                        }
+                    }
+                }
+                val onOpenReader: (AdhkarPeriod) -> Unit = remember(navController) {
+                    { period ->
+                        navController.navigate(AdhkariRoutes.readerRoute(period.key))
+                    }
+                }
+                val onOpenCategory: (AdhkarCategory) -> Unit = remember(navController, viewModel) {
+                    { category ->
+                        viewModel.startCategorySession(category)
+                        navController.navigate(AdhkariRoutes.readerRoute("cat_${category.key}"))
+                    }
+                }
+                val onOpenRecovery: () -> Unit = remember(navController, viewModel) {
+                    {
+                        viewModel.startQuickRecovery()
+                        navController.navigate(AdhkariRoutes.readerRoute("recovery"))
+                    }
+                }
+                val onSelectTab: (AdhkariTab) -> Unit = remember(pagerState, coroutineScope) {
+                    { tab ->
+                        coroutineScope.launch {
+                            pagerState.animateScrollToPage(tab.ordinal)
+                        }
+                    }
+                }
+
+                BackHandler(enabled = pagerState.currentPage != AdhkariTab.HOME.ordinal, onBack = goHome)
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     HorizontalPager(
                         state = pagerState,
                         beyondViewportPageCount = 1,
+                        key = { page -> AdhkariTab.entries[page].key },
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
                         when (AdhkariTab.entries[page]) {
                             AdhkariTab.HOME -> {
                                 HomeScreen(
                                     uiState = uiState,
-                                    onOpenReader = { period ->
-                                        navController.navigate(AdhkariRoutes.readerRoute(period.key))
-                                    },
-                                    onOpenCategory = { category ->
-                                        viewModel.startCategorySession(category)
-                                        navController.navigate(AdhkariRoutes.readerRoute("cat_${category.key}"))
-                                    },
-                                    onOpenRecovery = {
-                                        viewModel.startQuickRecovery()
-                                        navController.navigate(AdhkariRoutes.readerRoute("recovery"))
-                                    },
-                                    onOpenMisbaha = {
-                                        coroutineScope.launch {
-                                            pagerState.animateScrollToPage(AdhkariTab.MISBAHA.ordinal)
-                                        }
-                                    },
+                                    onOpenReader = onOpenReader,
+                                    onOpenCategory = onOpenCategory,
+                                    onOpenRecovery = onOpenRecovery,
+                                    onOpenMisbaha = goMisbaha,
                                     onSnoozeMinutes = viewModel::snoozeSessionMinutes,
                                     onSnoozePickTime = viewModel::snoozeSessionAtTime,
                                     onCancelSnooze = viewModel::cancelSnooze,
@@ -226,11 +282,7 @@ private fun AdhkariAppRoot(
                                     onUpdateCustomPreset = viewModel::updateCustomTasbihPreset,
                                     onDeleteCustomPreset = viewModel::deleteCustomTasbihPreset,
                                     onToggleHaptic = viewModel::setTasbihHapticEnabled,
-                                    onBack = {
-                                        coroutineScope.launch {
-                                            pagerState.animateScrollToPage(AdhkariTab.HOME.ordinal)
-                                        }
-                                    },
+                                    onBack = goHome,
                                     showBackButton = false,
                                     bottomNavReserve = bottomNavReserve
                                 )
@@ -258,11 +310,7 @@ private fun AdhkariAppRoot(
                                     onTestNotification = viewModel::sendTestNotification,
                                     onTestMiniNotification = viewModel::sendRandomMiniNotification,
                                     onPermissionResult = viewModel::refreshPermissionHealth,
-                                    onBack = {
-                                        coroutineScope.launch {
-                                            pagerState.animateScrollToPage(AdhkariTab.HOME.ordinal)
-                                        }
-                                    },
+                                    onBack = goHome,
                                     showBackButton = false,
                                     bottomNavReserve = bottomNavReserve
                                 )
@@ -285,11 +333,7 @@ private fun AdhkariAppRoot(
                                     onPermissionResult = viewModel::refreshPermissionHealth,
                                     onExportBackup = viewModel::exportBackupToUri,
                                     onImportBackup = viewModel::importBackupFromUri,
-                                    onBack = {
-                                        coroutineScope.launch {
-                                            pagerState.animateScrollToPage(AdhkariTab.HOME.ordinal)
-                                        }
-                                    },
+                                    onBack = goHome,
                                     showBackButton = false,
                                     bottomNavReserve = bottomNavReserve
                                 )
@@ -299,13 +343,9 @@ private fun AdhkariAppRoot(
 
                     FloatingBottomNavBar(
                         currentPage = pagerState.currentPage,
-                        pageOffsetFraction = pagerState.currentPageOffsetFraction,
+                        pageOffsetFractionProvider = { pagerState.currentPageOffsetFraction },
                         showRemindersAlertDot = !uiState.permissionHealth.notificationsGranted,
-                        onSelectTab = { tab ->
-                            coroutineScope.launch {
-                                pagerState.animateScrollToPage(tab.ordinal)
-                            }
-                        },
+                        onSelectTab = onSelectTab,
                         modifier = Modifier.align(Alignment.BottomCenter)
                     )
                 }
@@ -360,7 +400,14 @@ private fun AdhkariAppRoot(
             }
         }
 
-        if (!uiState.isLoading && !uiState.settings.onboardingCompleted) {
+        AnimatedVisibility(
+            visible = !uiState.isLoading && !uiState.settings.onboardingCompleted,
+            enter = fadeIn(animationSpec = tween(250)),
+            exit = fadeOut(animationSpec = tween(240)) + slideOutVertically(
+                targetOffsetY = { it / 12 },
+                animationSpec = tween(240)
+            )
+        ) {
             OnboardingOverlay(
                 permissionHealth = uiState.permissionHealth,
                 onPermissionResult = viewModel::refreshPermissionHealth,

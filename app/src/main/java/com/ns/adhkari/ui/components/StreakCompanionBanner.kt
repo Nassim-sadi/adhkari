@@ -1,5 +1,6 @@
 package com.ns.adhkari.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -36,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,7 +66,7 @@ fun StreakCompanionBanner(
     onStartRecovery: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accentColor = when (companionStatus.mood) {
+    val targetAccent = when (companionStatus.mood) {
         CompanionMood.SUPER_FLAME -> Color(0xFFF59E0B)
         CompanionMood.HAPPY_FLAME -> Color(0xFFFB923C)
         CompanionMood.GRACE_EMBER -> MaterialTheme.colorScheme.secondary
@@ -72,6 +74,11 @@ fun StreakCompanionBanner(
         CompanionMood.TEARY_ASH -> Color(0xFF64748B)
         CompanionMood.CRYING_COLD -> Color(0xFF38BDF8)
     }
+    val accentColor by animateColorAsState(
+        targetValue = targetAccent,
+        animationSpec = tween(durationMillis = 300),
+        label = "companion_accent"
+    )
 
     Card(
         modifier = modifier
@@ -280,6 +287,10 @@ fun CompanionIllustration(
         CompanionMood.CRYING_COLD -> Color(0xFF38BDF8).copy(alpha = 0.16f)
     }
 
+    val flamePath = remember { Path() }
+    val innerPath = remember { Path() }
+    val auxPath = remember { Path() }
+
     Box(
         modifier = modifier
             .clip(CircleShape)
@@ -300,47 +311,43 @@ fun CompanionIllustration(
                     } else {
                         Color(0xFFFB923C)
                     }
-                    val flamePath = Path().apply {
-                        moveTo(cx, h * (0.10f / scale) + flicker)
-                        cubicTo(
-                            w * 0.88f, h * 0.42f,
-                            w * 0.84f, h * 0.88f,
-                            cx, h * 0.88f
-                        )
-                        cubicTo(
-                            w * 0.16f, h * 0.88f,
-                            w * 0.12f, h * 0.42f,
-                            cx, h * (0.10f / scale) + flicker
-                        )
-                        close()
-                    }
+                    flamePath.reset()
+                    flamePath.moveTo(cx, h * (0.10f / scale) + flicker)
+                    flamePath.cubicTo(
+                        w * 0.88f, h * 0.42f,
+                        w * 0.84f, h * 0.88f,
+                        cx, h * 0.88f
+                    )
+                    flamePath.cubicTo(
+                        w * 0.16f, h * 0.88f,
+                        w * 0.12f, h * 0.42f,
+                        cx, h * (0.10f / scale) + flicker
+                    )
+                    flamePath.close()
                     drawPath(flamePath, outerColor)
 
-                    val innerPath = Path().apply {
-                        moveTo(cx, h * 0.36f + flicker * 0.6f)
-                        cubicTo(w * 0.70f, h * 0.56f, w * 0.68f, h * 0.84f, cx, h * 0.84f)
-                        cubicTo(w * 0.32f, h * 0.84f, w * 0.30f, h * 0.56f, cx, h * 0.36f + flicker * 0.6f)
-                        close()
-                    }
+                    innerPath.reset()
+                    innerPath.moveTo(cx, h * 0.36f + flicker * 0.6f)
+                    innerPath.cubicTo(w * 0.70f, h * 0.56f, w * 0.68f, h * 0.84f, cx, h * 0.84f)
+                    innerPath.cubicTo(w * 0.32f, h * 0.84f, w * 0.30f, h * 0.56f, cx, h * 0.36f + flicker * 0.6f)
+                    innerPath.close()
                     drawPath(innerPath, Color(0xFFFEF08A))
 
                     drawCircle(Color(0xFF451A03), radius = w * 0.038f, center = Offset(w * 0.40f, h * 0.62f))
                     drawCircle(Color(0xFF451A03), radius = w * 0.038f, center = Offset(w * 0.60f, h * 0.62f))
-                    val smile = Path().apply {
-                        moveTo(w * 0.40f, h * 0.70f)
-                        quadraticTo(cx, h * 0.79f, w * 0.60f, h * 0.70f)
-                    }
-                    drawPath(smile, Color(0xFF451A03), style = Stroke(width = w * 0.04f, cap = StrokeCap.Round))
+                    auxPath.reset()
+                    auxPath.moveTo(w * 0.40f, h * 0.70f)
+                    auxPath.quadraticTo(cx, h * 0.79f, w * 0.60f, h * 0.70f)
+                    drawPath(auxPath, Color(0xFF451A03), style = Stroke(width = w * 0.04f, cap = StrokeCap.Round))
                 }
 
                 CompanionMood.GRACE_EMBER -> {
-                    val ember = Path().apply {
-                        moveTo(cx, h * 0.32f + flicker * 0.8f)
-                        cubicTo(w * 0.74f, h * 0.54f, w * 0.72f, h * 0.86f, cx, h * 0.86f)
-                        cubicTo(w * 0.28f, h * 0.86f, w * 0.26f, h * 0.54f, cx, h * 0.32f + flicker * 0.8f)
-                        close()
-                    }
-                    drawPath(ember, Color(0xFFF59E0B).copy(alpha = 0.85f))
+                    flamePath.reset()
+                    flamePath.moveTo(cx, h * 0.32f + flicker * 0.8f)
+                    flamePath.cubicTo(w * 0.74f, h * 0.54f, w * 0.72f, h * 0.86f, cx, h * 0.86f)
+                    flamePath.cubicTo(w * 0.28f, h * 0.86f, w * 0.26f, h * 0.54f, cx, h * 0.32f + flicker * 0.8f)
+                    flamePath.close()
+                    drawPath(flamePath, Color(0xFFF59E0B).copy(alpha = 0.85f))
                     drawCircle(Color(0xFF451A03), radius = w * 0.035f, center = Offset(w * 0.41f, h * 0.63f))
                     drawCircle(Color(0xFF451A03), radius = w * 0.035f, center = Offset(w * 0.59f, h * 0.63f))
                     drawLine(
@@ -370,11 +377,10 @@ fun CompanionIllustration(
                     if (mood == CompanionMood.TEARY_ASH) {
                         drawCircle(Color(0xFF38BDF8), radius = w * 0.032f, center = Offset(w * 0.38f, h * 0.66f))
                     }
-                    val frown = Path().apply {
-                        moveTo(w * 0.41f, h * 0.74f)
-                        quadraticTo(cx, h * 0.66f, w * 0.59f, h * 0.74f)
-                    }
-                    drawPath(frown, Color(0xFF1E293B), style = Stroke(width = w * 0.04f, cap = StrokeCap.Round))
+                    auxPath.reset()
+                    auxPath.moveTo(w * 0.41f, h * 0.74f)
+                    auxPath.quadraticTo(cx, h * 0.66f, w * 0.59f, h * 0.74f)
+                    drawPath(auxPath, Color(0xFF1E293B), style = Stroke(width = w * 0.04f, cap = StrokeCap.Round))
                 }
 
                 CompanionMood.CRYING_COLD -> {
@@ -383,11 +389,10 @@ fun CompanionIllustration(
                     drawCircle(Color(0xFF0F172A), radius = w * 0.038f, center = Offset(w * 0.60f, h * 0.54f))
                     drawCircle(Color(0xFF0284C7), radius = w * 0.034f, center = Offset(w * 0.37f, h * 0.63f + flicker))
                     drawCircle(Color(0xFF0284C7), radius = w * 0.034f, center = Offset(w * 0.63f, h * 0.63f + flicker))
-                    val cryMouth = Path().apply {
-                        moveTo(w * 0.40f, h * 0.72f)
-                        quadraticTo(cx, h * 0.62f, w * 0.60f, h * 0.72f)
-                    }
-                    drawPath(cryMouth, Color(0xFF0F172A), style = Stroke(width = w * 0.042f, cap = StrokeCap.Round))
+                    auxPath.reset()
+                    auxPath.moveTo(w * 0.40f, h * 0.72f)
+                    auxPath.quadraticTo(cx, h * 0.62f, w * 0.60f, h * 0.72f)
+                    drawPath(auxPath, Color(0xFF0F172A), style = Stroke(width = w * 0.042f, cap = StrokeCap.Round))
                 }
             }
         }
