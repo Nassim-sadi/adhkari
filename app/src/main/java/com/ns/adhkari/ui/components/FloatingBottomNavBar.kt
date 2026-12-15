@@ -97,7 +97,7 @@ enum class AdhkariTab(
 @Composable
 fun FloatingBottomNavBar(
     currentPage: Int,
-    pageOffsetFractionProvider: () -> Float,
+    pageOffsetFractionProvider: () -> Float = { 0f },
     showRemindersAlertDot: Boolean,
     onSelectTab: (AdhkariTab) -> Unit,
     modifier: Modifier = Modifier
@@ -105,6 +105,14 @@ fun FloatingBottomNavBar(
     val tabs = AdhkariTab.entries
     val tabCount = tabs.size
     var innerWidthPx by remember { mutableIntStateOf(0) }
+    val animatedPage by animateFloatAsState(
+        targetValue = currentPage.toFloat(),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "nav_pill_page"
+    )
 
     Box(
         modifier = modifier
@@ -120,8 +128,8 @@ fun FloatingBottomNavBar(
                 .testTag("floating_bottom_navbar"),
             shape = RoundedCornerShape(30.dp),
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 4.dp,
-            shadowElevation = 4.dp,
+            tonalElevation = 2.dp,
+            shadowElevation = 2.dp,
             border = BorderStroke(
                 width = 1.dp,
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
@@ -134,16 +142,14 @@ fun FloatingBottomNavBar(
                     .padding(6.dp)
                     .onSizeChanged { innerWidthPx = it.width }
             ) {
-                // Smoothly gliding active pill synchronized with HorizontalPager in layout phase only
+                // Active pill animates to selected tab without reading pager scroll offset every frame.
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .offset {
-                            val continuousPage = (currentPage + pageOffsetFractionProvider())
-                                .coerceIn(0f, (tabCount - 1).toFloat())
                             val tabWidthPx = innerWidthPx.toFloat() / tabCount
                             IntOffset(
-                                x = (continuousPage * tabWidthPx).roundToInt(),
+                                x = (animatedPage.coerceIn(0f, (tabCount - 1).toFloat()) * tabWidthPx).roundToInt(),
                                 y = 0
                             )
                         }

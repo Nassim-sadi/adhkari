@@ -64,7 +64,8 @@ fun StreakCompanionBanner(
     morningStatus: SessionStatus,
     eveningStatus: SessionStatus,
     onStartRecovery: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    animate: Boolean = false
 ) {
     val targetAccent = when (companionStatus.mood) {
         CompanionMood.SUPER_FLAME -> Color(0xFFF59E0B)
@@ -110,7 +111,8 @@ fun StreakCompanionBanner(
                 ) {
                     CompanionIllustration(
                         mood = companionStatus.mood,
-                        modifier = Modifier.size(76.dp)
+                        modifier = Modifier.size(76.dp),
+                        animate = animate
                     )
 
                     Column(
@@ -265,18 +267,24 @@ private fun StatusBadgePill(
 @Composable
 fun CompanionIllustration(
     mood: CompanionMood,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    animate: Boolean = true
 ) {
-    val infinite = rememberInfiniteTransition(label = "companion_anim")
-    val pulse by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse"
-    )
+    val pulseValue = if (animate) {
+        val infinite = rememberInfiniteTransition(label = "companion_anim")
+        val pulse = infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulse"
+        );
+        { pulse.value }
+    } else {
+        { 0.5f }
+    }
 
     val bgCircle = when (mood) {
         CompanionMood.SUPER_FLAME -> Color(0xFFF59E0B).copy(alpha = 0.22f)
@@ -301,7 +309,7 @@ fun CompanionIllustration(
             val w = size.width
             val h = size.height
             val cx = w / 2f
-            val flicker = (pulse - 0.5f) * (w * 0.05f)
+            val flicker = (pulseValue() - 0.5f) * (w * 0.05f)
 
             when (mood) {
                 CompanionMood.SUPER_FLAME, CompanionMood.HAPPY_FLAME -> {
@@ -361,7 +369,7 @@ fun CompanionIllustration(
 
                 CompanionMood.SAD_SMOKE, CompanionMood.TEARY_ASH -> {
                     val bodyColor = if (mood == CompanionMood.SAD_SMOKE) Color(0xFF94A3B8) else Color(0xFF64748B)
-                    val wispOffset = sin(pulse * Math.PI).toFloat() * (w * 0.05f)
+                    val wispOffset = sin(pulseValue() * Math.PI).toFloat() * (w * 0.05f)
                     drawArc(
                         color = bodyColor.copy(alpha = 0.6f),
                         startAngle = 210f,

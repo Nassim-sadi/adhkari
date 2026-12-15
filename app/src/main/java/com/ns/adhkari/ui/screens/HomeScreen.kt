@@ -178,7 +178,6 @@ fun HomeScreen(
                             border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.45f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .animateItem()
                         ) {
                             Row(
                                 modifier = Modifier

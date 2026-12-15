@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.SnackbarHost
@@ -124,11 +125,6 @@ private fun AdhkariAppRoot(
     pendingLaunchPeriodKey: String?,
     onConsumeLaunchPeriod: () -> Unit
 ) {
-    val navController = rememberNavController()
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val isOnMainRoute = navBackStackEntry?.destination?.route == AdhkariRoutes.MAIN ||
-        navBackStackEntry?.destination?.route == null
-
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var activeCelebration by remember { mutableStateOf<CelebrationEvent?>(null) }
@@ -157,6 +153,55 @@ private fun AdhkariAppRoot(
             activeCelebration = celebration
         }
     }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        when {
+            uiState.isLoading -> {
+                // Keep a neutral background while persisted state loads to avoid flashing the main screen.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(androidx.compose.material3.MaterialTheme.colorScheme.background)
+                )
+            }
+
+            !uiState.settings.onboardingCompleted -> {
+                OnboardingOverlay(
+                    permissionHealth = uiState.permissionHealth,
+                    onPermissionResult = viewModel::refreshPermissionHealth,
+                    onComplete = viewModel::completeOnboarding
+                )
+            }
+
+            else -> {
+                MainContent(
+                    viewModel = viewModel,
+                    uiState = uiState,
+                    snackbarHostState = snackbarHostState,
+                    activeCelebration = activeCelebration,
+                    onSetCelebration = { activeCelebration = it },
+                    pendingLaunchPeriodKey = pendingLaunchPeriodKey,
+                    onConsumeLaunchPeriod = onConsumeLaunchPeriod
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainContent(
+    viewModel: AdhkariViewModel,
+    uiState: com.ns.adhkari.ui.AdhkariUiState,
+    snackbarHostState: SnackbarHostState,
+    activeCelebration: CelebrationEvent?,
+    onSetCelebration: (CelebrationEvent?) -> Unit,
+    pendingLaunchPeriodKey: String?,
+    onConsumeLaunchPeriod: () -> Unit
+) {
+    val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val isOnMainRoute = navBackStackEntry?.destination?.route == AdhkariRoutes.MAIN ||
+        navBackStackEntry?.destination?.route == null
 
     // Deep-link directly to Reader when launched from a Morning or Evening notification
     LaunchedEffect(pendingLaunchPeriodKey) {
@@ -343,7 +388,6 @@ private fun AdhkariAppRoot(
 
                     FloatingBottomNavBar(
                         currentPage = pagerState.currentPage,
-                        pageOffsetFractionProvider = { pagerState.currentPageOffsetFraction },
                         showRemindersAlertDot = !uiState.permissionHealth.notificationsGranted,
                         onSelectTab = onSelectTab,
                         modifier = Modifier.align(Alignment.BottomCenter)
@@ -369,7 +413,7 @@ private fun AdhkariAppRoot(
                     isRecoveryMode = isRecovery,
                     activeCelebration = activeCelebration,
                     onDismissCelebration = {
-                        activeCelebration = null
+                        onSetCelebration(null)
                         navController.popBackStack(AdhkariRoutes.MAIN, inclusive = false)
                     },
                     onTapItem = { item ->
@@ -398,21 +442,6 @@ private fun AdhkariAppRoot(
                     onBack = { navController.popBackStack() }
                 )
             }
-        }
-
-        AnimatedVisibility(
-            visible = !uiState.isLoading && !uiState.settings.onboardingCompleted,
-            enter = fadeIn(animationSpec = tween(250)),
-            exit = fadeOut(animationSpec = tween(240)) + slideOutVertically(
-                targetOffsetY = { it / 12 },
-                animationSpec = tween(240)
-            )
-        ) {
-            OnboardingOverlay(
-                permissionHealth = uiState.permissionHealth,
-                onPermissionResult = viewModel::refreshPermissionHealth,
-                onComplete = viewModel::completeOnboarding
-            )
         }
 
         SnackbarHost(
