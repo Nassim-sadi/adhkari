@@ -8,20 +8,18 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.background
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.SnackbarHost
@@ -57,23 +55,18 @@ import com.ns.adhkari.model.TasbihState
 import com.ns.adhkari.model.ThemeChoice
 import com.ns.adhkari.notifications.AdhkariNotifications
 import com.ns.adhkari.notifications.PermissionHealthState
-import com.ns.adhkari.perf.FrameMetricsSession
-import com.ns.adhkari.perf.findActivity
 import com.ns.adhkari.ui.AdhkariUiState
 import com.ns.adhkari.ui.AdhkariViewModel
 import com.ns.adhkari.ui.CelebrationEvent
 import com.ns.adhkari.ui.components.AdhkariTab
 import com.ns.adhkari.ui.components.FloatingBottomNavBar
-import com.ns.adhkari.ui.components.FpsOverlayHud
 import com.ns.adhkari.ui.components.OnboardingOverlay
 import com.ns.adhkari.ui.screens.HomeScreen
 import com.ns.adhkari.ui.screens.MisbahaScreen
-import com.ns.adhkari.ui.screens.PerformanceTestScreen
 import com.ns.adhkari.ui.screens.ReaderScreen
 import com.ns.adhkari.ui.screens.RemindersScreen
 import com.ns.adhkari.ui.screens.SettingsScreen
 import com.ns.adhkari.ui.theme.AdhkariTheme
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -82,7 +75,6 @@ import kotlin.math.abs
 object AdhkariRoutes {
     const val MAIN = "main"
     const val READER = "reader/{mode}"
-    const val PERFORMANCE = "performance"
 
     fun readerRoute(mode: String): String = "reader/$mode"
 }
@@ -178,9 +170,15 @@ private fun AdhkariAppRoot(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshPermissionHealth()
-                viewModel.refreshLogicalDayIfNeeded()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.refreshPermissionHealth()
+                    viewModel.refreshLogicalDayIfNeeded()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    viewModel.flushPendingWrites()
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -249,30 +247,6 @@ private fun MainContent(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     val isOnMainRoute = currentRoute == AdhkariRoutes.MAIN || currentRoute == null
-
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val activity = remember(context) { context.findActivity() }
-    var showFpsHud by remember { mutableStateOf(false) }
-    val frameMonitoringActive = showFpsHud || currentRoute == AdhkariRoutes.PERFORMANCE
-    val frameSession = remember(activity) { activity?.let { FrameMetricsSession(it) } }
-
-    DisposableEffect(frameSession, frameMonitoringActive) {
-        if (frameSession != null && frameMonitoringActive) {
-            frameSession.start()
-        }
-        onDispose {
-            frameSession?.stop()
-        }
-    }
-
-    LaunchedEffect(frameSession, frameMonitoringActive) {
-        if (frameSession != null && frameMonitoringActive) {
-            while (true) {
-                frameSession.refreshSnapshot()
-                delay(450)
-            }
-        }
-    }
 
     // Deep-link directly to Reader when launched from a Morning or Evening notification
     LaunchedEffect(pendingLaunchPeriodKey) {
@@ -371,7 +345,7 @@ private fun MainContent(
                 Box(modifier = Modifier.fillMaxSize()) {
                     HorizontalPager(
                         state = pagerState,
-                        beyondViewportPageCount = 0,
+                        beyondViewportPageCount = 1,
                         key = { page -> AdhkariTab.entries[page].key },
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
@@ -479,11 +453,6 @@ private fun MainContent(
                                     onPermissionResult = viewModel::refreshPermissionHealth,
                                     onExportBackup = viewModel::exportBackupToUri,
                                     onImportBackup = viewModel::importBackupFromUri,
-                                    onOpenPerformanceTests = {
-                                        navController.navigate(AdhkariRoutes.PERFORMANCE) {
-                                            launchSingleTop = true
-                                        }
-                                    },
                                     onBack = goHome,
                                     showBackButton = false,
                                     bottomNavReserve = bottomNavReserve
@@ -494,6 +463,7 @@ private fun MainContent(
 
                     FloatingBottomNavBar(
                         currentPage = pagerState.currentPage,
+                        pageOffsetProvider = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
                         showRemindersAlertDot = !notificationsGranted,
                         onSelectTab = navigateToTab,
                         modifier = Modifier.align(Alignment.BottomCenter)
@@ -527,11 +497,10 @@ private fun MainContent(
                     }
                 )
 
-                val onDismissCelebration = remember(navController, onSetCelebration) {
+                val onDismissCelebration = remember<() -> Unit>(navController, onSetCelebration) {
                     {
                         onSetCelebration(null)
                         navController.popBackStack(AdhkariRoutes.MAIN, inclusive = false)
-                        Unit
                     }
                 }
                 val onTapItem: (com.ns.adhkari.model.DhikrItem) -> Unit = remember(viewModel, isRecovery, category, period) {
@@ -564,10 +533,9 @@ private fun MainContent(
                         }
                     }
                 }
-                val onBack: () -> Unit = remember(navController) {
+                val onBack = remember<() -> Unit>(navController) {
                     {
                         navController.popBackStack()
-                        Unit
                     }
                 }
 
@@ -586,46 +554,6 @@ private fun MainContent(
                     onBack = onBack
                 )
             }
-
-            composable(AdhkariRoutes.PERFORMANCE) {
-                val perfStateFlow = remember(viewModel) {
-                    viewModel.uiState.map { s -> s.morningItems to s.settings }.distinctUntilChanged()
-                }
-                val (sampleItems, settings) = perfStateFlow.collectAsStateWithLifecycle(
-                    initialValue = remember(viewModel) {
-                        val s = viewModel.uiState.value
-                        s.morningItems to s.settings
-                    }
-                ).value
-                val statsFlow = remember(frameSession) {
-                    frameSession?.stats ?: kotlinx.coroutines.flow.MutableStateFlow(
-                        com.ns.adhkari.perf.FrameStatsSnapshot()
-                    )
-                }
-
-                PerformanceTestScreen(
-                    sampleItems = sampleItems,
-                    settings = settings,
-                    frameSession = frameSession,
-                    statsFlow = statsFlow,
-                    hudEnabled = showFpsHud,
-                    onToggleHud = { showFpsHud = it },
-                    onBack = { navController.popBackStack() }
-                )
-            }
-        }
-
-        if (showFpsHud && frameSession != null && currentRoute != AdhkariRoutes.PERFORMANCE) {
-            FpsOverlayHud(
-                statsFlow = frameSession.stats,
-                onOpenPerfScreen = {
-                    navController.navigate(AdhkariRoutes.PERFORMANCE) {
-                        launchSingleTop = true
-                    }
-                },
-                onClose = { showFpsHud = false },
-                modifier = Modifier.align(Alignment.TopEnd)
-            )
         }
 
         SnackbarHost(

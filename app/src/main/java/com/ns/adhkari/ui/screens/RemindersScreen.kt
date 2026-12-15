@@ -22,9 +22,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -65,6 +68,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -84,8 +88,7 @@ import com.ns.adhkari.notifications.PermissionHealthHelper
 import com.ns.adhkari.ui.AdhkariUiState
 import com.ns.adhkari.ui.theme.AdhkariThemeTokens
 import com.ns.adhkari.ui.theme.tabularNumbers
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.util.Calendar
 import java.util.Locale
 
 private sealed interface SlotDialogRequest {
@@ -135,6 +138,7 @@ fun RemindersScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = { Text("التنبيهات والغفوة", style = MaterialTheme.typography.titleLarge) },
@@ -157,10 +161,11 @@ fun RemindersScreen(
             )
         }
     ) { innerPadding ->
+        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(top = innerPadding.calculateTopPadding())
         ) {
             val tokens = AdhkariThemeTokens.colors
             LazyColumn(
@@ -172,7 +177,7 @@ fun RemindersScreen(
                     start = 16.dp,
                     top = 16.dp,
                     end = 16.dp,
-                    bottom = 16.dp + bottomNavReserve
+                    bottom = 28.dp + bottomNavReserve + navBarBottom
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -522,13 +527,15 @@ fun RemindersScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                                 uiState.reminderConfig.miniReminderSlots.forEach { slot ->
-                                    SlotRow(
-                                        slot = slot,
-                                        canDelete = uiState.reminderConfig.miniReminderSlots.size > 1,
-                                        onToggle = { onToggleMiniSlot(slot.id) },
-                                        onEdit = { dialogRequest = SlotDialogRequest.EditMini(slot) },
-                                        onDelete = { onDeleteMiniSlot(slot.id) }
-                                    )
+                                    key(slot.id) {
+                                        SlotRow(
+                                            slot = slot,
+                                            canDelete = uiState.reminderConfig.miniReminderSlots.size > 1,
+                                            onToggle = { onToggleMiniSlot(slot.id) },
+                                            onEdit = { dialogRequest = SlotDialogRequest.EditMini(slot) },
+                                            onDelete = { onDeleteMiniSlot(slot.id) }
+                                        )
+                                    }
                                 }
                                 OutlinedButton(
                                     onClick = { dialogRequest = SlotDialogRequest.AddMini() },
@@ -578,21 +585,30 @@ fun RemindersScreen(
                         if (uiState.reminderConfig.activeSnoozes.isNotEmpty()) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                             uiState.reminderConfig.activeSnoozes.forEach { snooze ->
-                                val timeStr = remember(snooze.triggerAtEpochMillis) {
-                                    SimpleDateFormat("HH:mm", Locale.US)
-                                        .format(Date(snooze.triggerAtEpochMillis))
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "${snooze.period.titleAr} — الساعة $timeStr",
-                                        style = MaterialTheme.typography.bodyLarge
-                                    )
-                                    IconButton(onClick = { onCancelSnooze(snooze) }) {
-                                        Icon(Icons.Outlined.Delete, contentDescription = "إلغاء الغفوة")
+                                key(snooze.id) {
+                                    val timeStr = remember(snooze.triggerAtEpochMillis) {
+                                        val cal = Calendar.getInstance().apply {
+                                            timeInMillis = snooze.triggerAtEpochMillis
+                                        }
+                                        String.format(
+                                            Locale.US,
+                                            "%02d:%02d",
+                                            cal.get(Calendar.HOUR_OF_DAY),
+                                            cal.get(Calendar.MINUTE)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "${snooze.period.titleAr} — الساعة $timeStr",
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                        IconButton(onClick = { onCancelSnooze(snooze) }) {
+                                            Icon(Icons.Outlined.Delete, contentDescription = "إلغاء الغفوة")
+                                        }
                                     }
                                 }
                             }
@@ -641,9 +657,6 @@ fun RemindersScreen(
                 }
             }
 
-                item(key = "reminders_bottom_spacer", contentType = "spacer") {
-                    Spacer(modifier = Modifier.height(20.dp))
-                }
             }
         }
     }
@@ -777,13 +790,15 @@ private fun ReminderGroupCard(
             }
 
             slots.forEach { slot ->
-                SlotRow(
-                    slot = slot,
-                    canDelete = slots.size > 1,
-                    onToggle = { onToggle(slot.id) },
-                    onEdit = { onEdit(slot) },
-                    onDelete = { onDelete(slot.id) }
-                )
+                key(slot.id) {
+                    SlotRow(
+                        slot = slot,
+                        canDelete = slots.size > 1,
+                        onToggle = { onToggle(slot.id) },
+                        onEdit = { onEdit(slot) },
+                        onDelete = { onDelete(slot.id) }
+                    )
+                }
             }
 
             OutlinedButton(
@@ -809,7 +824,9 @@ private fun SlotRow(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val timeText = String.format(Locale.US, "%02d:%02d", slot.hour, slot.minute)
+    val timeText = remember(slot.hour, slot.minute) {
+        String.format(Locale.US, "%02d:%02d", slot.hour, slot.minute)
+    }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),

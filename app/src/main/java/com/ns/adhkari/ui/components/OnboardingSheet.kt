@@ -5,14 +5,17 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,20 +51,24 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.ns.adhkari.notifications.PermissionHealthHelper
 import com.ns.adhkari.notifications.PermissionHealthState
 import com.ns.adhkari.ui.theme.AdhkariThemeTokens
 import com.ns.adhkari.ui.theme.doneAccentColor
-import androidx.compose.ui.graphics.lerp as lerpColor
-import androidx.compose.ui.unit.lerp as lerpDp
-import kotlin.math.absoluteValue
 import kotlinx.coroutines.launch
+import kotlin.math.absoluteValue
 
 @Composable
 fun OnboardingOverlay(
@@ -119,19 +126,30 @@ fun OnboardingOverlay(
                     }
                 }
 
-                HorizontalPager(
-                    state = pagerState,
+                BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
-                    verticalAlignment = Alignment.Top
-                ) { page ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState()),
-                        contentAlignment = Alignment.Center
-                    ) {
+                        .fillMaxWidth()
+                ) {
+                    val allowVerticalScroll = maxHeight < 520.dp
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 1,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.Top
+                    ) { page ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (allowVerticalScroll) {
+                                        Modifier.verticalScroll(rememberScrollState())
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
                         when (page) {
                             0 -> OnboardingStepCard(
                                 icon = Icons.Outlined.AutoAwesome,
@@ -222,6 +240,7 @@ fun OnboardingOverlay(
                         }
                     }
                 }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -271,28 +290,60 @@ private fun OnboardingDots(
     pageOffsetProvider: () -> Float,
     onDotClick: (Int) -> Unit
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        repeat(pageCount) { idx ->
-            val pageOffset = ((currentPageProvider() - idx) + pageOffsetProvider())
-                .absoluteValue
-                .coerceIn(0f, 1f)
-            val dotWidth = lerpDp(26.dp, 8.dp, pageOffset)
-            val color = lerpColor(
-                MaterialTheme.colorScheme.primary,
-                MaterialTheme.colorScheme.surfaceVariant,
-                pageOffset
-            )
-            Box(
-                modifier = Modifier
-                    .height(8.dp)
-                    .width(dotWidth)
-                    .clip(CircleShape)
-                    .background(color)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { onDotClick(idx) }
-            )
+    val activeColor = MaterialTheme.colorScheme.primary
+    val inactiveColor = MaterialTheme.colorScheme.surfaceVariant
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val dotSizeDp = 8.dp
+    val activeDotWidthDp = 26.dp
+    val gapDp = 6.dp
+    val totalWidthDp = activeDotWidthDp + (dotSizeDp + gapDp) * (pageCount - 1).coerceAtLeast(0)
+
+    Box(
+        modifier = Modifier
+            .width(totalWidthDp)
+            .height(28.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(
+            modifier = Modifier
+                .width(totalWidthDp)
+                .height(dotSizeDp)
+        ) {
+            val minW = dotSizeDp.toPx()
+            val maxW = activeDotWidthDp.toPx()
+            val gap = gapDp.toPx()
+            val radius = size.height / 2f
+            val cur = currentPageProvider()
+            val offset = pageOffsetProvider()
+
+            var cursorX = if (isRtl) size.width else 0f
+            for (idx in 0 until pageCount) {
+                val pOffset = ((cur - idx) + offset).absoluteValue.coerceIn(0f, 1f)
+                val dotW = maxW + (minW - maxW) * pOffset
+                val color = lerpColor(activeColor, inactiveColor, pOffset)
+                val left = if (isRtl) cursorX - dotW else cursorX
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(left, 0f),
+                    size = Size(dotW, size.height),
+                    cornerRadius = CornerRadius(radius, radius)
+                )
+                cursorX = if (isRtl) left - gap else left + dotW + gap
+            }
+        }
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            repeat(pageCount) { idx ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onDotClick(idx) }
+                )
+            }
         }
     }
 }

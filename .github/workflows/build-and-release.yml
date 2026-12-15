@@ -32,12 +32,12 @@ jobs:
             base64 -d debug.keystore.base64 > debug.keystore
           fi
 
-      # Builds a debug APK. Use 'assembleRelease' if you configure signing.
+      # Builds a fast non-debuggable, R8-minified APK signed with the debug keystore.
       - name: Build APK
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleBenchmark
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: app/build/outputs/apk/benchmark/app-benchmark.apk
           generate_release_notes: true

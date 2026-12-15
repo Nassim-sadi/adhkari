@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -131,6 +133,7 @@ fun MisbahaScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = {
@@ -202,11 +205,11 @@ fun MisbahaScreen(
             )
         }
     ) { innerPadding ->
+        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .then(if (bottomNavReserve == 0.dp) Modifier.navigationBarsPadding() else Modifier)
+                .padding(top = innerPadding.calculateTopPadding())
         ) {
             val isWide = maxWidth >= 620.dp
 
@@ -216,7 +219,12 @@ fun MisbahaScreen(
                         .fillMaxSize()
                         .widthIn(max = 1040.dp)
                         .align(Alignment.Center)
-                        .padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 12.dp + bottomNavReserve),
+                        .padding(
+                            start = 20.dp,
+                            top = 12.dp,
+                            end = 20.dp,
+                            bottom = 12.dp + bottomNavReserve + navBarBottom
+                        ),
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -345,9 +353,7 @@ fun MisbahaScreen(
                             }
                         )
 
-                        if (bottomNavReserve > 0.dp) {
-                            Spacer(modifier = Modifier.height(bottomNavReserve))
-                        }
+                        Spacer(modifier = Modifier.height(16.dp + bottomNavReserve + navBarBottom))
                     }
                 }
             }
@@ -426,7 +432,7 @@ private fun PresetSelectorStrip(
 ) {
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -436,9 +442,12 @@ private fun PresetSelectorStrip(
             contentType = { "tasbih_preset_chip" }
         ) { preset ->
             val selected = preset.id == selectedPresetId
+            val onSelectThisPreset = remember(preset.id, onSelectPreset) {
+                { onSelectPreset(preset.id) }
+            }
             FilterChip(
                 selected = selected,
-                onClick = { onSelectPreset(preset.id) },
+                onClick = onSelectThisPreset,
                 leadingIcon = if (preset.isCustom) {
                     {
                         Icon(

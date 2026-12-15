@@ -1,5 +1,6 @@
 package com.ns.adhkari.ui.screens
 
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -11,9 +12,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -62,6 +66,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -76,7 +81,9 @@ import com.ns.adhkari.ui.AdhkariUiState
 import com.ns.adhkari.ui.CelebrationEvent
 import com.ns.adhkari.ui.components.CelebrationOverlay
 import com.ns.adhkari.ui.components.DhikrCard
+import com.ns.adhkari.ui.components.DhikrCardStyle
 import com.ns.adhkari.ui.theme.doneAccentColor
+import com.ns.adhkari.ui.theme.toFontFamily
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -105,9 +112,51 @@ fun ReaderScreen(
         }
     }
 
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     var showResetDialog by remember { mutableStateOf(false) }
+
+    val settings = uiState.settings
+    val cardStyle = remember(
+        settings.fontChoice,
+        settings.fontSizeSp,
+        settings.lineHeightMultiplier,
+        settings.showTashkeel,
+        settings.showReferences,
+        settings.tapAnywhereToCount
+    ) {
+        DhikrCardStyle(
+            arabicFont = settings.fontChoice.toFontFamily(),
+            fontSizeSp = settings.fontSizeSp,
+            lineHeightMultiplier = settings.lineHeightMultiplier,
+            showTashkeel = settings.showTashkeel,
+            showReferences = settings.showReferences,
+            tapAnywhereToCount = settings.tapAnywhereToCount
+        )
+    }
+
+    val handleShareItem: (DhikrItem) -> Unit = remember(context, settings.showTashkeel) {
+        { item ->
+            val bodyText = if (settings.showTashkeel) item.arabic else item.arabicPlain
+            val shareBody = buildString {
+                append(item.title)
+                append("\n\n")
+                append(bodyText)
+                if (item.reference.isNotBlank()) {
+                    append("\n\n— ")
+                    append(item.reference)
+                }
+                append("\n\nمن تطبيق أذكاري")
+            }
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, item.title)
+                putExtra(Intent.EXTRA_TEXT, shareBody)
+            }
+            context.startActivity(Intent.createChooser(sendIntent, "مشاركة الذكر"))
+        }
+    }
 
     val items: List<DhikrItem> = when {
         isRecoveryMode -> uiState.recoveryItems
@@ -149,7 +198,7 @@ fun ReaderScreen(
         animationSpec = tween(durationMillis = 180),
         label = "reader_header_progress"
     )
-    val viewMode = if (isRecoveryMode) ReaderViewMode.SINGLE_CARD_SWIPE else uiState.settings.preferredViewMode
+    val viewMode = if (isRecoveryMode) ReaderViewMode.SINGLE_CARD_SWIPE else settings.preferredViewMode
 
     val titleText = when {
         isRecoveryMode -> "استعادة الشعلة (3 أذكار)"
@@ -163,8 +212,8 @@ fun ReaderScreen(
     var lastPage by remember { mutableIntStateOf(0) }
 
     val currentRemainingMap by rememberUpdatedState(effectiveRemainingMap)
-    val currentAutoAdvance by rememberUpdatedState(uiState.settings.autoAdvanceOnComplete)
-    val currentHapticEnabled by rememberUpdatedState(uiState.settings.hapticOnTap)
+    val currentAutoAdvance by rememberUpdatedState(settings.autoAdvanceOnComplete)
+    val currentHapticEnabled by rememberUpdatedState(settings.hapticOnTap)
     val currentOnTapItem by rememberUpdatedState(onTapItem)
     val currentOnMarkItemDone by rememberUpdatedState(onMarkItemDone)
 
@@ -212,6 +261,7 @@ fun ReaderScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 TopAppBar(
                     title = {
@@ -278,10 +328,11 @@ fun ReaderScreen(
                 )
             }
         ) { innerPadding ->
+            val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .padding(top = innerPadding.calculateTopPadding())
             ) {
                 val doneAccent = doneAccentColor()
                 LinearProgressIndicator(
@@ -307,7 +358,12 @@ fun ReaderScreen(
                             .fillMaxSize()
                             .widthIn(max = 760.dp)
                             .align(Alignment.CenterHorizontally),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            top = 16.dp,
+                            end = 16.dp,
+                            bottom = 32.dp + navBarBottom
+                        ),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         itemsIndexed(
@@ -319,11 +375,15 @@ fun ReaderScreen(
                             val onTapThisCard = remember(index, item.id, handleTap) {
                                 { handleTap(index, item) }
                             }
+                            val onShareThisCard = remember(item.id, handleShareItem) {
+                                { handleShareItem(item) }
+                            }
                             DhikrCard(
                                 item = item,
                                 remaining = rem,
-                                settings = uiState.settings,
-                                onTapCount = onTapThisCard
+                                style = cardStyle,
+                                onTapCount = onTapThisCard,
+                                onShareClick = onShareThisCard
                             )
                         }
 
@@ -351,10 +411,6 @@ fun ReaderScreen(
                                 }
                             }
                         }
-
-                        item(key = "reader_bottom_spacer", contentType = "spacer") {
-                            Spacer(modifier = Modifier.height(24.dp))
-                        }
                     }
                 } else {
                     // Single-Card Swipe Pager Mode
@@ -381,6 +437,9 @@ fun ReaderScreen(
                             val onTapPageCard = remember(page, item.id, handleTap) {
                                 { handleTap(page, item) }
                             }
+                            val onSharePageCard = remember(item.id, handleShareItem) {
+                                { handleShareItem(item) }
+                            }
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -390,8 +449,9 @@ fun ReaderScreen(
                                 DhikrCard(
                                     item = item,
                                     remaining = rem,
-                                    settings = uiState.settings,
+                                    style = cardStyle,
                                     onTapCount = onTapPageCard,
+                                    onShareClick = onSharePageCard,
                                     isPagerCard = true
                                 )
                             }

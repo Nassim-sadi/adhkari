@@ -4,8 +4,6 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,15 +17,18 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -85,8 +86,7 @@ import com.ns.adhkari.ui.components.AdhkariWarningBanner
 import com.ns.adhkari.ui.components.StreakCompanionBanner
 import com.ns.adhkari.ui.theme.AdhkariThemeTokens
 import com.ns.adhkari.ui.theme.doneAccentColor
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.util.Calendar
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -113,6 +113,7 @@ fun HomeScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = {
@@ -135,12 +136,31 @@ fun HomeScreen(
             )
         }
     ) { innerPadding ->
-        Box(
+        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(top = innerPadding.calculateTopPadding())
         ) {
+            val isWide = maxWidth >= 600.dp
             val categoryRows = remember { AdhkarCategory.entries.chunked(2) }
+            val morningSnooze = remember(uiState.reminderConfig.activeSnoozes) {
+                uiState.reminderConfig.activeSnoozes.firstOrNull { it.period == AdhkarPeriod.MORNING }
+            }
+            val eveningSnooze = remember(uiState.reminderConfig.activeSnoozes) {
+                uiState.reminderConfig.activeSnoozes.firstOrNull { it.period == AdhkarPeriod.EVENING }
+            }
+            val openMorningReader = remember(onOpenReader) { { onOpenReader(AdhkarPeriod.MORNING) } }
+            val openEveningReader = remember(onOpenReader) { { onOpenReader(AdhkarPeriod.EVENING) } }
+            val snoozeMorningMinutes = remember(onSnoozeMinutes) {
+                { mins: Int -> onSnoozeMinutes(AdhkarPeriod.MORNING, mins) }
+            }
+            val snoozeEveningMinutes = remember(onSnoozeMinutes) {
+                { mins: Int -> onSnoozeMinutes(AdhkarPeriod.EVENING, mins) }
+            }
+            val openMorningTimePicker = remember { { timePickerPeriod = AdhkarPeriod.MORNING } }
+            val openEveningTimePicker = remember { { timePickerPeriod = AdhkarPeriod.EVENING } }
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -150,7 +170,7 @@ fun HomeScreen(
                     start = 16.dp,
                     top = 12.dp,
                     end = 16.dp,
-                    bottom = 16.dp + bottomNavReserve
+                    bottom = 24.dp + bottomNavReserve + navBarBottom
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -183,76 +203,68 @@ fun HomeScreen(
                     }
                 }
 
-                item(key = "sessions_section", contentType = "sessions_section") {
-                    val morningSnooze = remember(uiState.reminderConfig.activeSnoozes) {
-                        uiState.reminderConfig.activeSnoozes.firstOrNull { it.period == AdhkarPeriod.MORNING }
-                    }
-                    val eveningSnooze = remember(uiState.reminderConfig.activeSnoozes) {
-                        uiState.reminderConfig.activeSnoozes.firstOrNull { it.period == AdhkarPeriod.EVENING }
-                    }
-
-                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        val isWide = maxWidth >= 600.dp
-                        if (isWide) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp)
-                            ) {
-                                SessionActionCard(
-                                    period = AdhkarPeriod.MORNING,
-                                    itemCount = uiState.morningItems.size,
-                                    minutesLeft = uiState.morningMinutesLeft,
-                                    progressFraction = uiState.morningProgressFraction,
-                                    status = uiState.morningStatus,
-                                    activeSnooze = morningSnooze,
-                                    onOpenReader = { onOpenReader(AdhkarPeriod.MORNING) },
-                                    onSnoozeMinutes = { onSnoozeMinutes(AdhkarPeriod.MORNING, it) },
-                                    onOpenTimePicker = { timePickerPeriod = AdhkarPeriod.MORNING },
-                                    onCancelSnooze = onCancelSnooze,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                SessionActionCard(
-                                    period = AdhkarPeriod.EVENING,
-                                    itemCount = uiState.eveningItems.size,
-                                    minutesLeft = uiState.eveningMinutesLeft,
-                                    progressFraction = uiState.eveningProgressFraction,
-                                    status = uiState.eveningStatus,
-                                    activeSnooze = eveningSnooze,
-                                    onOpenReader = { onOpenReader(AdhkarPeriod.EVENING) },
-                                    onSnoozeMinutes = { onSnoozeMinutes(AdhkarPeriod.EVENING, it) },
-                                    onOpenTimePicker = { timePickerPeriod = AdhkarPeriod.EVENING },
-                                    onCancelSnooze = onCancelSnooze,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                SessionActionCard(
-                                    period = AdhkarPeriod.MORNING,
-                                    itemCount = uiState.morningItems.size,
-                                    minutesLeft = uiState.morningMinutesLeft,
-                                    progressFraction = uiState.morningProgressFraction,
-                                    status = uiState.morningStatus,
-                                    activeSnooze = morningSnooze,
-                                    onOpenReader = { onOpenReader(AdhkarPeriod.MORNING) },
-                                    onSnoozeMinutes = { onSnoozeMinutes(AdhkarPeriod.MORNING, it) },
-                                    onOpenTimePicker = { timePickerPeriod = AdhkarPeriod.MORNING },
-                                    onCancelSnooze = onCancelSnooze
-                                )
-                                SessionActionCard(
-                                    period = AdhkarPeriod.EVENING,
-                                    itemCount = uiState.eveningItems.size,
-                                    minutesLeft = uiState.eveningMinutesLeft,
-                                    progressFraction = uiState.eveningProgressFraction,
-                                    status = uiState.eveningStatus,
-                                    activeSnooze = eveningSnooze,
-                                    onOpenReader = { onOpenReader(AdhkarPeriod.EVENING) },
-                                    onSnoozeMinutes = { onSnoozeMinutes(AdhkarPeriod.EVENING, it) },
-                                    onOpenTimePicker = { timePickerPeriod = AdhkarPeriod.EVENING },
-                                    onCancelSnooze = onCancelSnooze
-                                )
-                            }
+                if (isWide) {
+                    item(key = "sessions_row_wide", contentType = "sessions_row_wide") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            SessionActionCard(
+                                period = AdhkarPeriod.MORNING,
+                                itemCount = uiState.morningItems.size,
+                                minutesLeft = uiState.morningMinutesLeft,
+                                progressFraction = uiState.morningProgressFraction,
+                                status = uiState.morningStatus,
+                                activeSnooze = morningSnooze,
+                                onOpenReader = openMorningReader,
+                                onSnoozeMinutes = snoozeMorningMinutes,
+                                onOpenTimePicker = openMorningTimePicker,
+                                onCancelSnooze = onCancelSnooze,
+                                modifier = Modifier.weight(1f)
+                            )
+                            SessionActionCard(
+                                period = AdhkarPeriod.EVENING,
+                                itemCount = uiState.eveningItems.size,
+                                minutesLeft = uiState.eveningMinutesLeft,
+                                progressFraction = uiState.eveningProgressFraction,
+                                status = uiState.eveningStatus,
+                                activeSnooze = eveningSnooze,
+                                onOpenReader = openEveningReader,
+                                onSnoozeMinutes = snoozeEveningMinutes,
+                                onOpenTimePicker = openEveningTimePicker,
+                                onCancelSnooze = onCancelSnooze,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
+                    }
+                } else {
+                    item(key = "session_card_morning", contentType = "session_card") {
+                        SessionActionCard(
+                            period = AdhkarPeriod.MORNING,
+                            itemCount = uiState.morningItems.size,
+                            minutesLeft = uiState.morningMinutesLeft,
+                            progressFraction = uiState.morningProgressFraction,
+                            status = uiState.morningStatus,
+                            activeSnooze = morningSnooze,
+                            onOpenReader = openMorningReader,
+                            onSnoozeMinutes = snoozeMorningMinutes,
+                            onOpenTimePicker = openMorningTimePicker,
+                            onCancelSnooze = onCancelSnooze
+                        )
+                    }
+                    item(key = "session_card_evening", contentType = "session_card") {
+                        SessionActionCard(
+                            period = AdhkarPeriod.EVENING,
+                            itemCount = uiState.eveningItems.size,
+                            minutesLeft = uiState.eveningMinutesLeft,
+                            progressFraction = uiState.eveningProgressFraction,
+                            status = uiState.eveningStatus,
+                            activeSnooze = eveningSnooze,
+                            onOpenReader = openEveningReader,
+                            onSnoozeMinutes = snoozeEveningMinutes,
+                            onOpenTimePicker = openEveningTimePicker,
+                            onCancelSnooze = onCancelSnooze
+                        )
                     }
                 }
 
@@ -275,20 +287,16 @@ fun HomeScreen(
                     )
                 }
 
-                itemsIndexed(
+                items(
                     items = categoryRows,
-                    key = { idx, _ -> "category_row_$idx" },
-                    contentType = { _, _ -> "category_row" }
-                ) { _, rowItems ->
+                    key = { rowItems -> "category_row_${rowItems.joinToString("_") { it.key }}" },
+                    contentType = { "category_row" }
+                ) { rowItems ->
                     CategoryRow(
                         rowItems = rowItems,
                         categoryCounts = uiState.categoryCounts,
                         onOpenCategory = onOpenCategory
                     )
-                }
-
-                item(key = "bottom_spacer", contentType = "spacer") {
-                    Spacer(modifier = Modifier.height(12.dp))
                 }
             }
         }
@@ -344,11 +352,7 @@ private fun SessionActionCard(
     val accentContainer = if (isMorning) tokens.morningContainer else tokens.eveningContainer
     val doneAccent = doneAccentColor()
     val interactionSource = remember { MutableInteractionSource() }
-    val animatedProgress by animateFloatAsState(
-        targetValue = progressFraction.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 180),
-        label = "session_progress"
-    )
+    val clampedProgress = progressFraction.coerceIn(0f, 1f)
 
     Card(
         modifier = modifier
@@ -452,7 +456,7 @@ private fun SessionActionCard(
                 }
 
                 LinearProgressIndicator(
-                    progress = { animatedProgress },
+                    progress = { clampedProgress },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(8.dp)
@@ -465,7 +469,15 @@ private fun SessionActionCard(
                 if (status != SessionStatus.DONE) {
                     if (activeSnooze != null) {
                         val timeFormatted = remember(activeSnooze.triggerAtEpochMillis) {
-                            SimpleDateFormat("HH:mm", Locale.US).format(Date(activeSnooze.triggerAtEpochMillis))
+                            val cal = Calendar.getInstance().apply {
+                                timeInMillis = activeSnooze.triggerAtEpochMillis
+                            }
+                            String.format(
+                                Locale.US,
+                                "%02d:%02d",
+                                cal.get(Calendar.HOUR_OF_DAY),
+                                cal.get(Calendar.MINUTE)
+                            )
                         }
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -679,6 +691,9 @@ private fun CategoryRow(
                 )
             }
             val interactionSource = remember(category.key) { MutableInteractionSource() }
+            val onCategoryClick = remember(category, onOpenCategory) {
+                { onOpenCategory(category) }
+            }
             Card(
                 modifier = Modifier
                     .weight(1f)
@@ -686,7 +701,7 @@ private fun CategoryRow(
                     .clickable(
                         interactionSource = interactionSource,
                         indication = androidx.compose.material3.ripple(),
-                        onClick = { onOpenCategory(category) }
+                        onClick = onCategoryClick
                     ),
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

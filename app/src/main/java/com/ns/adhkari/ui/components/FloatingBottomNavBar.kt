@@ -50,17 +50,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ns.adhkari.ui.theme.AdhkariThemeTokens
-import kotlin.math.roundToInt
 
 enum class AdhkariTab(
     val key: String,
@@ -97,7 +97,7 @@ enum class AdhkariTab(
 @Composable
 fun FloatingBottomNavBar(
     currentPage: Int,
-    pageOffsetFractionProvider: () -> Float = { 0f },
+    pageOffsetProvider: () -> Float = { currentPage.toFloat() },
     showRemindersAlertDot: Boolean,
     onSelectTab: (AdhkariTab) -> Unit,
     modifier: Modifier = Modifier
@@ -105,14 +105,7 @@ fun FloatingBottomNavBar(
     val tabs = AdhkariTab.entries
     val tabCount = tabs.size
     var innerWidthPx by remember { mutableIntStateOf(0) }
-    val animatedPage by animateFloatAsState(
-        targetValue = currentPage.toFloat(),
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "nav_pill_page"
-    )
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     Box(
         modifier = modifier
@@ -129,7 +122,7 @@ fun FloatingBottomNavBar(
             shape = RoundedCornerShape(30.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 2.dp,
-            shadowElevation = 2.dp,
+            shadowElevation = 0.dp,
             border = BorderStroke(
                 width = 1.dp,
                 color = AdhkariThemeTokens.colors.cardBorder
@@ -142,19 +135,18 @@ fun FloatingBottomNavBar(
                     .padding(6.dp)
                     .onSizeChanged { innerWidthPx = it.width }
             ) {
-                // Active pill animates to selected tab without reading pager scroll offset every frame.
+                // Active pill translates purely on the graphics layer with zero relayout during swipes.
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .offset {
-                            val tabWidthPx = innerWidthPx.toFloat() / tabCount
-                            IntOffset(
-                                x = (animatedPage.coerceIn(0f, (tabCount - 1).toFloat()) * tabWidthPx).roundToInt(),
-                                y = 0
-                            )
-                        }
                         .fillMaxWidth(1f / tabCount)
                         .fillMaxHeight()
+                        .graphicsLayer {
+                            val tabWidthPx = if (innerWidthPx > 0) innerWidthPx.toFloat() / tabCount else 0f
+                            val clampedPage = pageOffsetProvider().coerceIn(0f, (tabCount - 1).toFloat())
+                            val shiftPx = clampedPage * tabWidthPx
+                            translationX = if (isRtl) -shiftPx else shiftPx
+                        }
                         .clip(RoundedCornerShape(24.dp))
                         .background(MaterialTheme.colorScheme.primaryContainer)
                 )

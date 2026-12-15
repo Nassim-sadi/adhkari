@@ -15,9 +15,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,7 +34,6 @@ import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
@@ -96,7 +98,6 @@ fun SettingsScreen(
     onPermissionResult: () -> Unit,
     onExportBackup: (Uri) -> Unit,
     onImportBackup: (Uri) -> Unit,
-    onOpenPerformanceTests: () -> Unit = {},
     onBack: () -> Unit,
     showBackButton: Boolean = true,
     bottomNavReserve: Dp = 0.dp
@@ -123,6 +124,7 @@ fun SettingsScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = { Text("الإعدادات", style = MaterialTheme.typography.titleLarge) },
@@ -145,15 +147,11 @@ fun SettingsScreen(
             )
         }
     ) { innerPadding ->
-        var draftFontSize by remember(settings.fontSizeSp) { mutableFloatStateOf(settings.fontSizeSp) }
-        var draftLineHeight by remember(settings.lineHeightMultiplier) {
-            mutableFloatStateOf(settings.lineHeightMultiplier)
-        }
-
+        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(top = innerPadding.calculateTopPadding())
         ) {
             LazyColumn(
                 modifier = Modifier
@@ -164,106 +162,25 @@ fun SettingsScreen(
                     start = 16.dp,
                     top = 16.dp,
                     end = 16.dp,
-                    bottom = 16.dp + bottomNavReserve
+                    bottom = 28.dp + bottomNavReserve + navBarBottom
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Typography & Live Arabic Preview
+                // Typography & Live Arabic Preview (isolated slider state prevents full-list recomposition)
                 item(key = "typography_section", contentType = "settings_section") {
-                    SettingsSectionCard(title = "الخط والقراءة") {
-                    Text(
-                        text = "نوع الخط العربي",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ArabicFontChoice.entries.forEach { font ->
-                            FilterChip(
-                                selected = settings.fontChoice == font,
-                                onClick = { onFontChange(font) },
-                                label = { Text(font.displayNameAr) },
-                                modifier = Modifier.testTag("font_chip_${font.id}")
-                            )
-                        }
-                    }
-
-                    // Live Arabic Preview Box
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        val sampleText = if (settings.showTashkeel) {
-                            "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ"
-                        } else {
-                            "سبحان الله وبحمده، سبحان الله العظيم"
-                        }
-                        Text(
-                            text = sampleText,
-                            fontFamily = settings.fontChoice.toFontFamily(),
-                            fontSize = draftFontSize.sp,
-                            lineHeight = (draftFontSize * draftLineHeight).sp,
-                            modifier = Modifier.padding(16.dp)
-                        )
-                    }
-
-                    // Font Size Slider
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("حجم الخط", style = MaterialTheme.typography.bodyLarge)
-                            Text("${draftFontSize.roundToInt()}", fontWeight = FontWeight.Bold)
-                        }
-                        Slider(
-                            value = draftFontSize,
-                            onValueChange = { draftFontSize = it },
-                            onValueChangeFinished = { onFontSizeChange(draftFontSize) },
-                            valueRange = 16f..34f,
-                            steps = 8
-                        )
-                    }
-
-                    // Line Height Slider
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("تباعد الأسطر", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                String.format("%.2fx", draftLineHeight),
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Slider(
-                            value = draftLineHeight,
-                            onValueChange = { draftLineHeight = it },
-                            onValueChangeFinished = { onLineHeightChange(draftLineHeight) },
-                            valueRange = 1.35f..2.25f,
-                            steps = 8
-                        )
-                    }
-
-                    SettingsSwitchRow(
-                        title = "إظهار التشكيل",
-                        subtitle = "عرض الحركات والتشكيل الكامل على نصوص الأذكار",
-                        checked = settings.showTashkeel,
-                        onCheckedChange = onShowTashkeelChange
-                    )
-                    SettingsSwitchRow(
-                        title = "إظهار المصدر والفضل",
-                        subtitle = "عرض تخريج الحديث وفضل الذكر أسفل كل بطاقة",
-                        checked = settings.showReferences,
-                        onCheckedChange = onShowReferencesChange
+                    TypographySettingsSection(
+                        fontChoice = settings.fontChoice,
+                        fontSizeSp = settings.fontSizeSp,
+                        lineHeightMultiplier = settings.lineHeightMultiplier,
+                        showTashkeel = settings.showTashkeel,
+                        showReferences = settings.showReferences,
+                        onFontChange = onFontChange,
+                        onFontSizeChange = onFontSizeChange,
+                        onLineHeightChange = onLineHeightChange,
+                        onShowTashkeelChange = onShowTashkeelChange,
+                        onShowReferencesChange = onShowReferencesChange
                     )
                 }
-            }
 
             // Behavior & Streak Rule
             item(key = "behavior_section", contentType = "settings_section") {
@@ -460,35 +377,118 @@ fun SettingsScreen(
                 }
             }
 
-                item(key = "perf_section") {
-                    SettingsSectionCard(title = "الأداء وسلاسة الإطارات") {
-                        Text(
-                            text = "اختبر عدد الإطارات (FPS) وزمن معالجة الواجهة (UI Thread) على المحاكي أو الجهاز أثناء التمرير والنقر السريع.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FilledTonalButton(
-                            onClick = onOpenPerformanceTests,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("open_perf_tests_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Speed,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("فتح مختبر الأداء ومراقب FPS")
-                        }
-                    }
-                }
-
-                item(key = "settings_bottom_spacer", contentType = "spacer") {
-                    Spacer(modifier = Modifier.height(20.dp))
-                }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TypographySettingsSection(
+    fontChoice: ArabicFontChoice,
+    fontSizeSp: Float,
+    lineHeightMultiplier: Float,
+    showTashkeel: Boolean,
+    showReferences: Boolean,
+    onFontChange: (ArabicFontChoice) -> Unit,
+    onFontSizeChange: (Float) -> Unit,
+    onLineHeightChange: (Float) -> Unit,
+    onShowTashkeelChange: (Boolean) -> Unit,
+    onShowReferencesChange: (Boolean) -> Unit
+) {
+    var draftFontSize by remember(fontSizeSp) { mutableFloatStateOf(fontSizeSp) }
+    var draftLineHeight by remember(lineHeightMultiplier) { mutableFloatStateOf(lineHeightMultiplier) }
+
+    SettingsSectionCard(title = "الخط والقراءة") {
+        Text(
+            text = "نوع الخط العربي",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ArabicFontChoice.entries.forEach { font ->
+                FilterChip(
+                    selected = fontChoice == font,
+                    onClick = { onFontChange(font) },
+                    label = { Text(font.displayNameAr) },
+                    modifier = Modifier.testTag("font_chip_${font.id}")
+                )
+            }
+        }
+
+        // Live Arabic Preview Box
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val sampleText = if (showTashkeel) {
+                "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ"
+            } else {
+                "سبحان الله وبحمده، سبحان الله العظيم"
+            }
+            Text(
+                text = sampleText,
+                fontFamily = fontChoice.toFontFamily(),
+                fontSize = draftFontSize.sp,
+                lineHeight = (draftFontSize * draftLineHeight).sp,
+                modifier = Modifier.padding(16.dp)
+            )
+        }
+
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("حجم الخط", style = MaterialTheme.typography.bodyLarge)
+                Text("${draftFontSize.roundToInt()}", fontWeight = FontWeight.Bold)
+            }
+            Slider(
+                value = draftFontSize,
+                onValueChange = { draftFontSize = it },
+                onValueChangeFinished = { onFontSizeChange(draftFontSize) },
+                valueRange = 16f..34f,
+                steps = 8
+            )
+        }
+
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("تباعد الأسطر", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    String.format("%.2fx", draftLineHeight),
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Slider(
+                value = draftLineHeight,
+                onValueChange = { draftLineHeight = it },
+                onValueChangeFinished = { onLineHeightChange(draftLineHeight) },
+                valueRange = 1.35f..2.25f,
+                steps = 8
+            )
+        }
+
+        SettingsSwitchRow(
+            title = "إظهار التشكيل",
+            subtitle = "عرض الحركات والتشكيل الكامل على نصوص الأذكار",
+            checked = showTashkeel,
+            onCheckedChange = onShowTashkeelChange
+        )
+        SettingsSwitchRow(
+            title = "إظهار المصدر والفضل",
+            subtitle = "عرض تخريج الحديث وفضل الذكر أسفل كل بطاقة",
+            checked = showReferences,
+            onCheckedChange = onShowReferencesChange
+        )
     }
 }
 

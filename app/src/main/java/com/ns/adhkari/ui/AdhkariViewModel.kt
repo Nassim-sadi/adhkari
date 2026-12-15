@@ -42,6 +42,8 @@ import com.ns.adhkari.notifications.PermissionHealthHelper
 import com.ns.adhkari.notifications.PermissionHealthState
 import com.ns.adhkari.widget.AdhkariWidget
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -55,6 +57,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.Calendar
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 @Immutable
@@ -127,6 +130,9 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     private val pendingProgressWrites = AtomicInteger(0)
     private val pendingTasbihWrites = AtomicInteger(0)
     private val pendingSettingsWrites = AtomicInteger(0)
+    private val hasUnflushedTasbih = AtomicBoolean(false)
+    private var tasbihPersistJob: Job? = null
+    private var widgetUpdateJob: Job? = null
 
     @Volatile
     private var pendingEnableOverlayAfterGrant = false
@@ -179,7 +185,11 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                 val current = _uiState.value
                 val effectiveSettings = if (pendingSettingsWrites.get() > 0) current.settings else settings
                 val rawProgress = if (pendingProgressWrites.get() > 0) current.progress else progress
-                val rawTasbih = if (pendingTasbihWrites.get() > 0) current.tasbihState else tasbih
+                val rawTasbih = if (hasUnflushedTasbih.get() || pendingTasbihWrites.get() > 0) {
+                    current.tasbihState
+                } else {
+                    tasbih
+                }
 
                 val normalizedProgress = if (rawProgress.logicalDate == today) {
                     rawProgress
@@ -393,7 +403,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                         NotificationScheduler.syncAllAlarms(appContext, configSnapshot, _uiState.value.progress)
                     }
                 }
-                AdhkariWidget.requestUpdate(appContext)
+                scheduleWidgetUpdate(immediate = outcome != null)
                 if (outcome != null) {
                     playChimeIfEnabled()
                     val doubleToday = progressSnapshot.morningCompleted && progressSnapshot.eveningCompleted
@@ -856,15 +866,39 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         today: String
     ): DailySessionProgress = if (current.logicalDate == today) current else DailySessionProgress(logicalDate = today)
 
-    private fun saveTasbihAsync(updateWidget: Boolean = false) {
-        pendingTasbihWrites.incrementAndGet()
-        viewModelScope.launch(Dispatchers.IO) {
+    fun flushPendingWrites() {
+        if (hasUnflushedTasbih.get()) {
+            saveTasbihAsync(updateWidget = true, immediate = true)
+        } else if (widgetUpdateJob?.isActive == true) {
+            scheduleWidgetUpdate(immediate = true)
+        }
+    }
+
+    private fun scheduleWidgetUpdate(immediate: Boolean = false) {
+        widgetUpdateJob?.cancel()
+        widgetUpdateJob = viewModelScope.launch(Dispatchers.IO) {
+            if (!immediate) {
+                delay(450)
+            }
+            AdhkariWidget.requestUpdate(appContext)
+        }
+    }
+
+    private fun saveTasbihAsync(updateWidget: Boolean = false, immediate: Boolean = true) {
+        hasUnflushedTasbih.set(true)
+        tasbihPersistJob?.cancel()
+        tasbihPersistJob = viewModelScope.launch(Dispatchers.IO) {
+            if (!immediate) {
+                delay(350)
+            }
+            pendingTasbihWrites.incrementAndGet()
             try {
                 tasbihWriteMutex.withLock {
                     storage.saveTasbihState(_uiState.value.tasbihState)
+                    hasUnflushedTasbih.set(false)
                 }
                 if (updateWidget) {
-                    AdhkariWidget.requestUpdate(appContext)
+                    scheduleWidgetUpdate(immediate = immediate)
                 }
             } finally {
                 pendingTasbihWrites.decrementAndGet()
@@ -887,7 +921,10 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         if (outcome.completedRoundNow) {
             playChimeIfEnabled()
         }
-        saveTasbihAsync(updateWidget = true)
+        saveTasbihAsync(
+            updateWidget = true,
+            immediate = outcome.completedRoundNow || outcome.stageCompletedNow
+        )
         if (outcome.completedRoundNow) {
             val target = outcome.updatedState.activePreset.targetCount
             viewModelScope.launch {
