@@ -25,6 +25,7 @@ import com.ns.adhkari.model.TasbihState
 import com.ns.adhkari.model.TasbihStep
 import com.ns.adhkari.model.ThemeChoice
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -67,6 +68,16 @@ class LocalStorageService(private val context: Context) {
         val TASBIH_JSON = stringPreferencesKey("tasbih_json")
     }
 
+    private data class RawProgressSlice(
+        val logicalDate: String?,
+        val morningJson: String?,
+        val eveningJson: String?,
+        val morningDone: Boolean,
+        val eveningDone: Boolean,
+        val morningStreak: Boolean,
+        val eveningStreak: Boolean
+    )
+
     val settingsFlow: Flow<AppSettings> = context.adhkariDataStore.data.map { prefs ->
         AppSettings(
             fontChoice = ArabicFontChoice.fromId(prefs[Keys.FONT_CHOICE]),
@@ -83,7 +94,7 @@ class LocalStorageService(private val context: Context) {
             preferredViewMode = ReaderViewMode.fromId(prefs[Keys.PREFERRED_VIEW_MODE]),
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false
         )
-    }
+    }.distinctUntilChanged()
 
     val streakFlow: Flow<StreakState> = context.adhkariDataStore.data.map { prefs ->
         StreakState(
@@ -92,33 +103,50 @@ class LocalStorageService(private val context: Context) {
             lastActiveLogicalDate = prefs[Keys.STREAK_LAST_ACTIVE],
             lastDoubleLogicalDate = prefs[Keys.STREAK_LAST_DOUBLE]
         )
-    }
+    }.distinctUntilChanged()
 
-    val progressFlow: Flow<DailySessionProgress> = context.adhkariDataStore.data.map { prefs ->
-        val today = DailyResetCalculator.logicalDateFor()
-        val storedDate = prefs[Keys.PROGRESS_LOGICAL_DATE]
-        if (storedDate != today) {
-            DailySessionProgress(logicalDate = today)
-        } else {
-            DailySessionProgress(
-                logicalDate = today,
-                morningRemaining = decodeIntMap(prefs[Keys.PROGRESS_MORNING_MAP]),
-                eveningRemaining = decodeIntMap(prefs[Keys.PROGRESS_EVENING_MAP]),
-                morningCompleted = prefs[Keys.PROGRESS_MORNING_DONE] ?: false,
-                eveningCompleted = prefs[Keys.PROGRESS_EVENING_DONE] ?: false,
-                morningCountedForStreak = prefs[Keys.PROGRESS_MORNING_STREAK] ?: false,
-                eveningCountedForStreak = prefs[Keys.PROGRESS_EVENING_STREAK] ?: false
+    val progressFlow: Flow<DailySessionProgress> = context.adhkariDataStore.data
+        .map { prefs ->
+            RawProgressSlice(
+                logicalDate = prefs[Keys.PROGRESS_LOGICAL_DATE],
+                morningJson = prefs[Keys.PROGRESS_MORNING_MAP],
+                eveningJson = prefs[Keys.PROGRESS_EVENING_MAP],
+                morningDone = prefs[Keys.PROGRESS_MORNING_DONE] ?: false,
+                eveningDone = prefs[Keys.PROGRESS_EVENING_DONE] ?: false,
+                morningStreak = prefs[Keys.PROGRESS_MORNING_STREAK] ?: false,
+                eveningStreak = prefs[Keys.PROGRESS_EVENING_STREAK] ?: false
             )
         }
-    }
+        .distinctUntilChanged()
+        .map { slice ->
+            val today = DailyResetCalculator.logicalDateFor()
+            if (slice.logicalDate != today) {
+                DailySessionProgress(logicalDate = today)
+            } else {
+                DailySessionProgress(
+                    logicalDate = today,
+                    morningRemaining = decodeIntMap(slice.morningJson),
+                    eveningRemaining = decodeIntMap(slice.eveningJson),
+                    morningCompleted = slice.morningDone,
+                    eveningCompleted = slice.eveningDone,
+                    morningCountedForStreak = slice.morningStreak,
+                    eveningCountedForStreak = slice.eveningStreak
+                )
+            }
+        }
+        .distinctUntilChanged()
 
-    val reminderConfigFlow: Flow<ReminderConfig> = context.adhkariDataStore.data.map { prefs ->
-        decodeReminderConfig(prefs[Keys.REMINDERS_JSON])
-    }
+    val reminderConfigFlow: Flow<ReminderConfig> = context.adhkariDataStore.data
+        .map { prefs -> prefs[Keys.REMINDERS_JSON] }
+        .distinctUntilChanged()
+        .map { raw -> decodeReminderConfig(raw) }
+        .distinctUntilChanged()
 
-    val tasbihFlow: Flow<TasbihState> = context.adhkariDataStore.data.map { prefs ->
-        decodeTasbihState(prefs[Keys.TASBIH_JSON])
-    }
+    val tasbihFlow: Flow<TasbihState> = context.adhkariDataStore.data
+        .map { prefs -> prefs[Keys.TASBIH_JSON] }
+        .distinctUntilChanged()
+        .map { raw -> decodeTasbihState(raw) }
+        .distinctUntilChanged()
 
     suspend fun getReminderConfigSnapshot(): ReminderConfig = reminderConfigFlow.first()
 

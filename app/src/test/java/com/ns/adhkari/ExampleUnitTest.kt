@@ -310,4 +310,61 @@ class ExampleUnitTest {
         assertEquals(1, stage4Info.stepCount)
         assertEquals(1, stage4Info.stepTarget)
     }
+
+    @Test
+    fun `frame timing accumulator measures fps jank p95 and ui vs render bottleneck`() {
+        val acc = com.ns.adhkari.perf.FrameTimingAccumulator(refreshRateHz = 60f)
+        val baseNs = 1_000_000_000L
+        acc.startBenchmark(baseNs)
+
+        // 50 smooth frames (~8ms total: 5ms UI, 3ms Render) + 10 janky UI-bound frames (24ms total: 20ms UI, 4ms Render)
+        for (i in 0 until 60) {
+            val isSlow = i % 6 == 0
+            val uiNs = if (isSlow) 20_000_000L else 5_000_000L
+            val renderNs = if (isSlow) 4_000_000L else 3_000_000L
+            val totalNs = uiNs + renderNs
+            acc.recordFrame(
+                totalNs = totalNs,
+                uiNs = uiNs,
+                renderNs = renderNs,
+                timestampNs = baseNs + (i * 16_666_667L)
+            )
+        }
+
+        val live = acc.snapshot(baseNs + 60 * 16_666_667L)
+        assertFalse(live.isIdle)
+        assertTrue(live.liveFps in 55..60)
+        assertEquals(60, live.totalFrames)
+        assertEquals(10, live.jankyFrames)
+        assertEquals(0, live.severeJankFrames)
+        assertTrue(live.p95TotalMs >= 23.9f)
+
+        val summary = acc.stopBenchmark(
+            id = "test_run",
+            titleAr = "اختبار",
+            nowNs = baseNs + 1_000_000_000L
+        )
+        assertEquals(60, summary.totalFrames)
+        assertEquals(10, summary.jankyFrames)
+        assertTrue(summary.avgUiMs > summary.avgRenderMs)
+        assertEquals("ضغط على معالجة الواجهة (UI Thread)", summary.bottleneckLabelAr)
+
+        // Verify idle detection after >500ms without frames
+        val idleSnapshot = acc.snapshot(baseNs + 2_000_000_000L)
+        assertTrue(idleSnapshot.isIdle)
+        assertEquals(0, idleSnapshot.liveFps)
+    }
+
+    @Test
+    fun `session tracker estimates remaining reading minutes accurately`() {
+        val thirtyWords = (1..30).joinToString(" ") { "سبحان" }
+        val items = listOf(
+            DhikrItem("w1", "morning", "1", thirtyWords, thirtyWords, "", "", "", targetCount = 3, sortOrder = 1),
+            DhikrItem("w2", "morning", "2", thirtyWords, thirtyWords, "", "", "", targetCount = 3, sortOrder = 2)
+        )
+        // 180 words / 2.6 wps = 69.2s -> ceil(69.2 / 60) = 2 minutes
+        assertEquals(2, SessionTracker.estimatedMinutesRemaining(items, emptyMap(), alreadyMarkedComplete = false))
+        assertEquals(1, SessionTracker.estimatedMinutesRemaining(items, mapOf("w1" to 0), alreadyMarkedComplete = false))
+        assertEquals(0, SessionTracker.estimatedMinutesRemaining(items, emptyMap(), alreadyMarkedComplete = true))
+    }
 }

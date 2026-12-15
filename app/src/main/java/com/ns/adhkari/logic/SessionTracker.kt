@@ -90,12 +90,27 @@ object SessionTracker {
         for (item in items) {
             val rem = remainingFor(item, remainingMap)
             if (rem > 0) {
-                val words = item.arabicPlain.trim().split(Regex("\\s+")).size.coerceAtLeast(3)
+                val words = countWords(item.arabicPlain).coerceAtLeast(3)
                 val secPerRep = (words / 2.6).coerceAtLeast(1.6)
                 totalSeconds += rem * secPerRep
             }
         }
         if (totalSeconds <= 0.0) return 0
         return ceil(totalSeconds / 60.0).toInt().coerceAtLeast(1)
+    }
+
+    private fun countWords(text: String): Int {
+        var count = 0
+        var inWord = false
+        for (i in 0 until text.length) {
+            val isSpace = text[i].isWhitespace()
+            if (!isSpace && !inWord) {
+                count++
+                inWord = true
+            } else if (isSpace) {
+                inWord = false
+            }
+        }
+        return count
     }
 }

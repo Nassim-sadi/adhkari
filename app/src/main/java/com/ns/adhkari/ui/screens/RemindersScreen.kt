@@ -82,9 +82,8 @@ import com.ns.adhkari.model.ReminderSlot
 import com.ns.adhkari.model.SnoozeEntry
 import com.ns.adhkari.notifications.PermissionHealthHelper
 import com.ns.adhkari.ui.AdhkariUiState
-import com.ns.adhkari.ui.theme.AmberWarning
-import com.ns.adhkari.ui.theme.EveningTeal
-import com.ns.adhkari.ui.theme.MorningGold
+import com.ns.adhkari.ui.theme.AdhkariThemeTokens
+import com.ns.adhkari.ui.theme.tabularNumbers
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -163,6 +162,7 @@ fun RemindersScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            val tokens = AdhkariThemeTokens.colors
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -179,11 +179,11 @@ fun RemindersScreen(
                 if (!uiState.permissionHealth.notificationsGranted || !uiState.permissionHealth.exactAlarmsAllowed) {
                     item(key = "perm_warning", contentType = "perm_warning") {
                         Card(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = MaterialTheme.shapes.medium,
                             colors = CardDefaults.cardColors(
-                                containerColor = AmberWarning.copy(alpha = 0.14f)
+                                containerColor = tokens.warningContainer
                             ),
-                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.45f)),
+                            border = BorderStroke(1.dp, tokens.warning.copy(alpha = 0.35f)),
                             modifier = Modifier.animateItem()
                         ) {
                         Column(
@@ -197,7 +197,7 @@ fun RemindersScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.WarningAmber,
                                     contentDescription = null,
-                                    tint = AmberWarning
+                                    tint = tokens.warning
                                 )
                                 Text(
                                     text = "تأكد من تفعيل أذونات التنبيه لضمان دقة المواعيد",
@@ -237,7 +237,8 @@ fun RemindersScreen(
                     title = "تنبيهات الصباح",
                     subtitle = "يمكنك إضافة أكثر من موعد (تذكير أساسي + متابعة)",
                     icon = Icons.Outlined.WbSunny,
-                    accent = MorningGold,
+                    accent = tokens.morning,
+                    accentContainer = tokens.morningContainer,
                     slots = uiState.reminderConfig.morningSlots,
                     onToggle = { onToggleSlot(true, it) },
                     onEdit = { dialogRequest = SlotDialogRequest.EditSlot(true, it) },
@@ -253,7 +254,8 @@ fun RemindersScreen(
                     title = "تنبيهات المساء",
                     subtitle = "مواعيد مرنة لأذكار المساء وحفظ الورد اليومي",
                     icon = Icons.Outlined.NightsStay,
-                    accent = EveningTeal,
+                    accent = tokens.evening,
+                    accentContainer = tokens.eveningContainer,
                     slots = uiState.reminderConfig.eveningSlots,
                     onToggle = { onToggleSlot(false, it) },
                     onEdit = { dialogRequest = SlotDialogRequest.EditSlot(false, it) },
@@ -266,9 +268,9 @@ fun RemindersScreen(
             // Smart Same-Day Auto-Cancel
             item(key = "smart_auto_cancel", contentType = "switch_card") {
                 Card(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+                    border = BorderStroke(1.dp, tokens.cardBorder)
                 ) {
                     Row(
                         modifier = Modifier
@@ -306,9 +308,9 @@ fun RemindersScreen(
                 val cfg = uiState.reminderConfig
                 val overlayAllowed = uiState.permissionHealth.overlayAllowed
                 Card(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+                    border = BorderStroke(1.dp, AdhkariThemeTokens.colors.cardBorder)
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -480,9 +482,9 @@ fun RemindersScreen(
             // Daytime Mini-Reminders (Custom Fixed Times)
             item(key = "mini_reminders_card", contentType = "mini_reminders") {
                 Card(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+                    border = BorderStroke(1.dp, AdhkariThemeTokens.colors.cardBorder)
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -545,9 +547,9 @@ fun RemindersScreen(
             // Active Snoozes + Notification Drawer Actions Test
             item(key = "snooze_test_card", contentType = "snooze_test") {
                 Card(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+                    border = BorderStroke(1.dp, AdhkariThemeTokens.colors.cardBorder)
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -730,6 +732,7 @@ private fun ReminderGroupCard(
     subtitle: String,
     icon: ImageVector,
     accent: Color,
+    accentContainer: Color,
     slots: List<ReminderSlot>,
     onToggle: (String) -> Unit,
     onEdit: (ReminderSlot) -> Unit,
@@ -738,9 +741,9 @@ private fun ReminderGroupCard(
     addButtonTag: String
 ) {
     Card(
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+        border = BorderStroke(1.dp, AdhkariThemeTokens.colors.cardBorder)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -752,7 +755,7 @@ private fun ReminderGroupCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = accent.copy(alpha = 0.16f)
+                    color = accentContainer
                 ) {
                     Icon(
                         imageVector = icon,
@@ -832,7 +835,7 @@ private fun SlotRow(
                 )
                 Text(
                     text = timeText,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLarge.tabularNumbers,
                     fontWeight = FontWeight.Bold
                 )
             }

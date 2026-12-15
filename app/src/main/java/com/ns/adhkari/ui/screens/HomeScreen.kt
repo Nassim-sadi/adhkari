@@ -4,14 +4,12 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -71,7 +69,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -83,11 +80,11 @@ import com.ns.adhkari.model.SessionStatus
 import com.ns.adhkari.model.SnoozeEntry
 import com.ns.adhkari.notifications.PermissionHealthHelper
 import com.ns.adhkari.ui.AdhkariUiState
+import com.ns.adhkari.ui.components.AdhkariStatusPill
+import com.ns.adhkari.ui.components.AdhkariWarningBanner
 import com.ns.adhkari.ui.components.StreakCompanionBanner
-import com.ns.adhkari.ui.theme.AmberWarning
-import com.ns.adhkari.ui.theme.DoneGreen
-import com.ns.adhkari.ui.theme.EveningTeal
-import com.ns.adhkari.ui.theme.MorningGold
+import com.ns.adhkari.ui.theme.AdhkariThemeTokens
+import com.ns.adhkari.ui.theme.doneAccentColor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -170,53 +167,19 @@ fun HomeScreen(
 
                 if (!uiState.permissionHealth.notificationsGranted) {
                     item(key = "notif_warning", contentType = "notif_warning") {
-                        Card(
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = AmberWarning.copy(alpha = 0.14f)
-                            ),
-                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.NotificationsActive,
-                                        contentDescription = null,
-                                        tint = AmberWarning
-                                    )
-                                    Text(
-                                        text = "فعّل الإشعارات لتصلك مواعيد الأذكار والآيات اليومية",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                        AdhkariWarningBanner(
+                            icon = Icons.Outlined.NotificationsActive,
+                            message = "فعّل الإشعارات لتصلك مواعيد الأذكار والآيات اليومية",
+                            actionLabel = "تفعيل",
+                            onAction = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    PermissionHealthHelper.openNotificationSettings(context)
                                 }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                FilledTonalButton(
-                                    onClick = {
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                        } else {
-                                            PermissionHealthHelper.openNotificationSettings(context)
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("home_enable_notifications_button")
-                                ) {
-                                    Text("تفعيل")
-                                }
-                            }
-                        }
+                            },
+                            actionTestTag = "home_enable_notifications_button"
+                        )
                     }
                 }
 
@@ -376,51 +339,44 @@ private fun SessionActionCard(
     modifier: Modifier = Modifier
 ) {
     val isMorning = period == AdhkarPeriod.MORNING
-    val accent = if (isMorning) MorningGold else EveningTeal
+    val tokens = AdhkariThemeTokens.colors
+    val accent = if (isMorning) tokens.morning else tokens.evening
+    val accentContainer = if (isMorning) tokens.morningContainer else tokens.eveningContainer
+    val doneAccent = doneAccentColor()
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val cardScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.985f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "session_card_scale"
-    )
     val animatedProgress by animateFloatAsState(
         targetValue = progressFraction.coerceIn(0f, 1f),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = tween(durationMillis = 180),
         label = "session_progress"
     )
 
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = cardScale
-                scaleY = cardScale
-            }
             .testTag("session_card_${period.key}")
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
                 onClick = onOpenReader
             ),
-        shape = RoundedCornerShape(24.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
             width = 1.dp,
             color = if (status == SessionStatus.DONE) {
-                DoneGreen.copy(alpha = 0.65f)
+                doneAccent.copy(alpha = 0.50f)
             } else {
-                accent.copy(alpha = 0.45f)
+                tokens.cardBorder
             }
         )
     ) {
         Column {
-            // Flat Solid Color-Blocked Header (No Gradients)
+            // Soft Tinted Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(accent.copy(alpha = 0.14f))
-                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                    .background(accentContainer)
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -461,29 +417,12 @@ private fun SessionActionCard(
                 }
 
                 if (status == SessionStatus.DONE) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = DoneGreen
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CheckCircle,
-                                contentDescription = "مكتمل",
-                                tint = Color.White,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "تم",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
+                    AdhkariStatusPill(
+                        label = "تم",
+                        containerColor = doneAccent,
+                        contentColor = Color.White,
+                        icon = Icons.Filled.CheckCircle
+                    )
                 }
             }
 
@@ -502,7 +441,7 @@ private fun SessionActionCard(
                     Text(
                         text = status.labelAr,
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (status == SessionStatus.DONE) DoneGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (status == SessionStatus.DONE) doneAccent else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
                         text = "${(progressFraction * 100).toInt()}%",
@@ -518,7 +457,7 @@ private fun SessionActionCard(
                         .fillMaxWidth()
                         .height(8.dp)
                         .clip(RoundedCornerShape(50)),
-                    color = if (status == SessionStatus.DONE) DoneGreen else accent,
+                    color = if (status == SessionStatus.DONE) doneAccent else accent,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
 
@@ -623,28 +562,19 @@ private fun MisbahaHomeCard(
     onOpenMisbaha: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val cardScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.985f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "misbaha_home_scale"
-    )
+    val tokens = AdhkariThemeTokens.colors
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = cardScale
-                scaleY = cardScale
-            }
             .testTag("home_misbaha_card")
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
                 onClick = onOpenMisbaha
             ),
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f))
+        border = BorderStroke(1.dp, tokens.cardBorder)
     ) {
         Row(
             modifier = Modifier
@@ -731,37 +661,36 @@ private fun CategoryRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        val tokens = AdhkariThemeTokens.colors
         rowItems.forEach { category ->
             val count = categoryCounts[category] ?: 0
-            val (icon, accent) = when (category) {
-                AdhkarCategory.SLEEP -> Icons.Outlined.Bedtime to EveningTeal
-                AdhkarCategory.POST_PRAYER -> Icons.Outlined.Mosque to MaterialTheme.colorScheme.primary
-                AdhkarCategory.WAKING -> Icons.Outlined.WbTwilight to MorningGold
-                AdhkarCategory.DUAS -> Icons.Outlined.AutoAwesome to MaterialTheme.colorScheme.secondary
+            val (icon, accent, iconBg) = when (category) {
+                AdhkarCategory.SLEEP -> Triple(Icons.Outlined.Bedtime, tokens.evening, tokens.eveningContainer)
+                AdhkarCategory.POST_PRAYER -> Triple(
+                    Icons.Outlined.Mosque,
+                    MaterialTheme.colorScheme.primary,
+                    MaterialTheme.colorScheme.primaryContainer
+                )
+                AdhkarCategory.WAKING -> Triple(Icons.Outlined.WbTwilight, tokens.morning, tokens.morningContainer)
+                AdhkarCategory.DUAS -> Triple(
+                    Icons.Outlined.AutoAwesome,
+                    MaterialTheme.colorScheme.secondary,
+                    MaterialTheme.colorScheme.secondaryContainer
+                )
             }
             val interactionSource = remember(category.key) { MutableInteractionSource() }
-            val isPressed by interactionSource.collectIsPressedAsState()
-            val cardScale by animateFloatAsState(
-                targetValue = if (isPressed) 0.975f else 1f,
-                animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                label = "cat_scale_${category.key}"
-            )
             Card(
                 modifier = Modifier
                     .weight(1f)
-                    .graphicsLayer {
-                        scaleX = cardScale
-                        scaleY = cardScale
-                    }
                     .testTag("category_card_${category.key}")
                     .clickable(
                         interactionSource = interactionSource,
                         indication = androidx.compose.material3.ripple(),
                         onClick = { onOpenCategory(category) }
                     ),
-                shape = RoundedCornerShape(20.dp),
+                shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+                border = BorderStroke(1.dp, tokens.cardBorder)
             ) {
                 Column(
                     modifier = Modifier
@@ -776,7 +705,7 @@ private fun CategoryRow(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = accent.copy(alpha = 0.14f)
+                            color = iconBg
                         ) {
                             Icon(
                                 imageVector = icon,

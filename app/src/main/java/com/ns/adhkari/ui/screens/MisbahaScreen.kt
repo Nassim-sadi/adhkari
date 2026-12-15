@@ -1,24 +1,13 @@
 package com.ns.adhkari.ui.screens
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -96,8 +85,9 @@ import com.ns.adhkari.logic.TasbihEngine
 import com.ns.adhkari.model.TasbihPreset
 import com.ns.adhkari.ui.AdhkariUiState
 import com.ns.adhkari.ui.components.TasbihPresetDialog
-import com.ns.adhkari.ui.theme.DoneGreen
-import com.ns.adhkari.ui.theme.MorningGold
+import com.ns.adhkari.ui.theme.AdhkariThemeTokens
+import com.ns.adhkari.ui.theme.doneAccentColor
+import com.ns.adhkari.ui.theme.doneContainerColor
 import com.ns.adhkari.ui.theme.toFontFamily
 import kotlin.math.PI
 import kotlin.math.cos
@@ -440,7 +430,11 @@ private fun PresetSelectorStrip(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        items(presets, key = { it.id }) { preset ->
+        items(
+            items = presets,
+            key = { it.id },
+            contentType = { "tasbih_preset_chip" }
+        ) { preset ->
             val selected = preset.id == selectedPresetId
             FilterChip(
                 selected = selected,
@@ -470,7 +464,7 @@ private fun PresetSelectorStrip(
             )
         }
 
-        item(key = "add_custom_chip") {
+        item(key = "add_custom_chip", contentType = "tasbih_add_chip") {
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer,
@@ -521,16 +515,15 @@ private fun ActiveDhikrDisplayCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+        border = BorderStroke(1.dp, AdhkariThemeTokens.colors.cardBorder),
         tonalElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -562,6 +555,8 @@ private fun ActiveDhikrDisplayCard(
                 }
             }
 
+            val doneAccent = doneAccentColor()
+            val doneContainer = doneContainerColor()
             if (stageInfo != null) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -574,12 +569,12 @@ private fun ActiveDhikrDisplayCard(
                         val isCurrent = idx == stageInfo.stageIndex && !stageInfo.isStepComplete
 
                         val pillBg = when {
-                            isPastStep -> DoneGreen.copy(alpha = 0.16f)
+                            isPastStep -> doneContainer
                             isCurrent -> MaterialTheme.colorScheme.primaryContainer
                             else -> MaterialTheme.colorScheme.surfaceVariant
                         }
                         val pillText = when {
-                            isPastStep -> DoneGreen
+                            isPastStep -> doneAccent
                             isCurrent -> MaterialTheme.colorScheme.onPrimaryContainer
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
@@ -600,7 +595,7 @@ private fun ActiveDhikrDisplayCard(
                                     Icon(
                                         imageVector = Icons.Filled.CheckCircle,
                                         contentDescription = null,
-                                        tint = DoneGreen,
+                                        tint = doneAccent,
                                         modifier = Modifier.size(13.dp)
                                     )
                                 }
@@ -633,13 +628,13 @@ private fun ActiveDhikrDisplayCard(
                 if (stageInfo.isStepComplete && nextStep != null) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = DoneGreen.copy(alpha = 0.14f)
+                        color = doneContainer
                     ) {
                         Text(
                             text = "أحسنت! اضغط للانتقال إلى: ${nextStep.shortLabelAr}",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = DoneGreen,
+                            color = doneAccent,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
@@ -674,19 +669,13 @@ private fun TasbihBeadRingButton(
     onTap: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.94f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "tasbih_press_scale"
-    )
     val tapPulse = remember { Animatable(1f) }
     LaunchedEffect(currentCount) {
         if (currentCount > 0) {
             tapPulse.snapTo(0f)
             tapPulse.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
             )
         }
     }
@@ -709,20 +698,24 @@ private fun TasbihBeadRingButton(
         }
     }
 
+    val tokens = AdhkariThemeTokens.colors
+    val doneAccent = tokens.success
+    val doneContainer = tokens.successContainer
+    val headBeadAccent = tokens.morning
     val primaryColor = MaterialTheme.colorScheme.primary
     val inactiveBeadColor = MaterialTheme.colorScheme.surfaceVariant
     val activeCenterBg by animateColorAsState(
         targetValue = if (isStepDone) {
-            DoneGreen.copy(alpha = 0.16f)
+            doneContainer
         } else {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
         },
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = tween(durationMillis = 180),
         label = "center_orb_bg"
     )
     val activeRingStroke by animateColorAsState(
-        targetValue = if (isStepDone) DoneGreen else primaryColor,
-        animationSpec = tween(durationMillis = 220),
+        targetValue = if (isStepDone) doneAccent else primaryColor,
+        animationSpec = tween(durationMillis = 180),
         label = "center_orb_stroke"
     )
 
@@ -731,12 +724,7 @@ private fun TasbihBeadRingButton(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Box(
-            modifier = Modifier
-                .size(276.dp)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                },
+            modifier = Modifier.size(276.dp),
             contentAlignment = Alignment.Center
         ) {
             // Discrete Misbaha Beads Ring + subtle expanding tap halo
@@ -747,7 +735,7 @@ private fun TasbihBeadRingButton(
                 val pulseProgress = tapPulse.value
                 if (pulseProgress < 1f) {
                     val haloRadius = 102.dp.toPx() + (ringRadius - 102.dp.toPx()) * pulseProgress
-                    val haloColor = if (isStepDone) DoneGreen else primaryColor
+                    val haloColor = if (isStepDone) doneAccent else primaryColor
                     drawCircle(
                         color = haloColor.copy(alpha = (1f - pulseProgress) * 0.35f),
                         radius = haloRadius,
@@ -785,8 +773,8 @@ private fun TasbihBeadRingButton(
                         else -> 5.dp.toPx()
                     }
                     val beadColor = when {
-                        isStepDone -> DoneGreen
-                        isHeadBead -> MorningGold
+                        isStepDone -> doneAccent
+                        isHeadBead -> headBeadAccent
                         isLit -> primaryColor
                         else -> inactiveBeadColor
                     }
@@ -822,22 +810,23 @@ private fun TasbihBeadRingButton(
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    AnimatedContent(
-                        targetState = ringCount,
-                        transitionSpec = {
-                            (slideInVertically(tween(140)) { -it / 4 } + fadeIn(tween(140))) togetherWith
-                                (slideOutVertically(tween(110)) { it / 4 } + fadeOut(tween(110)))
-                        },
-                        label = "tasbih_count_anim"
-                    ) { count ->
-                        Text(
-                            text = count.toString(),
+                    Text(
+                        text = ringCount.toString(),
+                        style = androidx.compose.ui.text.TextStyle(
                             fontSize = 54.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isStepDone) DoneGreen else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.testTag("tasbih_count_text")
-                        )
-                    }
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = if (isStepDone) doneAccent else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .graphicsLayer {
+                                val p = tapPulse.value
+                                val bump = if (p < 1f) 1f + (1f - p) * 0.08f else 1f
+                                scaleX = bump
+                                scaleY = bump
+                            }
+                            .testTag("tasbih_count_text")
+                    )
 
                     Text(
                         text = when {
@@ -849,7 +838,7 @@ private fun TasbihBeadRingButton(
                             else -> "عدّاد مفتوح"
                         },
                         style = MaterialTheme.typography.titleSmall,
-                        color = if (isStepDone) DoneGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isStepDone) doneAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
 

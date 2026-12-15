@@ -29,6 +29,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,24 +50,39 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.ns.adhkari.model.AdhkarCategory
 import com.ns.adhkari.model.AdhkarPeriod
+import com.ns.adhkari.model.AppSettings
+import com.ns.adhkari.model.DailySessionProgress
+import com.ns.adhkari.model.ReminderConfig
+import com.ns.adhkari.model.TasbihState
 import com.ns.adhkari.model.ThemeChoice
 import com.ns.adhkari.notifications.AdhkariNotifications
+import com.ns.adhkari.notifications.PermissionHealthState
+import com.ns.adhkari.perf.FrameMetricsSession
+import com.ns.adhkari.perf.findActivity
+import com.ns.adhkari.ui.AdhkariUiState
 import com.ns.adhkari.ui.AdhkariViewModel
 import com.ns.adhkari.ui.CelebrationEvent
 import com.ns.adhkari.ui.components.AdhkariTab
 import com.ns.adhkari.ui.components.FloatingBottomNavBar
+import com.ns.adhkari.ui.components.FpsOverlayHud
 import com.ns.adhkari.ui.components.OnboardingOverlay
 import com.ns.adhkari.ui.screens.HomeScreen
 import com.ns.adhkari.ui.screens.MisbahaScreen
+import com.ns.adhkari.ui.screens.PerformanceTestScreen
 import com.ns.adhkari.ui.screens.ReaderScreen
 import com.ns.adhkari.ui.screens.RemindersScreen
 import com.ns.adhkari.ui.screens.SettingsScreen
 import com.ns.adhkari.ui.theme.AdhkariTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 object AdhkariRoutes {
     const val MAIN = "main"
     const val READER = "reader/{mode}"
+    const val PERFORMANCE = "performance"
 
     fun readerRoute(mode: String): String = "reader/$mode"
 }
@@ -82,9 +98,14 @@ class MainActivity : ComponentActivity() {
         pendingLaunchPeriodKey = intent?.getStringExtra(AdhkariNotifications.EXTRA_PERIOD)
 
         setContent {
-            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val themeChoiceFlow = remember(viewModel) {
+                viewModel.uiState.map { it.settings.themeChoice }.distinctUntilChanged()
+            }
+            val themeChoice by themeChoiceFlow.collectAsStateWithLifecycle(
+                initialValue = viewModel.uiState.value.settings.themeChoice
+            )
             val systemDark = isSystemInDarkTheme()
-            val isDark = when (uiState.settings.themeChoice) {
+            val isDark = when (themeChoice) {
                 ThemeChoice.SYSTEM -> systemDark
                 ThemeChoice.LIGHT -> false
                 ThemeChoice.DARK, ThemeChoice.OLED_BLACK -> true
@@ -99,7 +120,7 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
             }
 
-            AdhkariTheme(themeChoice = uiState.settings.themeChoice) {
+            AdhkariTheme(themeChoice = themeChoice) {
                 AdhkariAppRoot(
                     viewModel = viewModel,
                     pendingLaunchPeriodKey = pendingLaunchPeriodKey,
@@ -119,13 +140,37 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@Immutable
+private data class AppRootGateState(
+    val isLoading: Boolean,
+    val onboardingCompleted: Boolean,
+    val onboardingHealth: PermissionHealthState?
+)
+
 @Composable
 private fun AdhkariAppRoot(
     viewModel: AdhkariViewModel,
     pendingLaunchPeriodKey: String?,
     onConsumeLaunchPeriod: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val rootGateFlow = remember(viewModel) {
+        viewModel.uiState.map { state ->
+            AppRootGateState(
+                isLoading = state.isLoading,
+                onboardingCompleted = state.settings.onboardingCompleted,
+                onboardingHealth = if (state.settings.onboardingCompleted) null else state.permissionHealth
+            )
+        }.distinctUntilChanged()
+    }
+    val rootGate by rootGateFlow.collectAsStateWithLifecycle(
+        initialValue = viewModel.uiState.value.let { state ->
+            AppRootGateState(
+                isLoading = state.isLoading,
+                onboardingCompleted = state.settings.onboardingCompleted,
+                onboardingHealth = if (state.settings.onboardingCompleted) null else state.permissionHealth
+            )
+        }
+    )
     val snackbarHostState = remember { SnackbarHostState() }
     var activeCelebration by remember { mutableStateOf<CelebrationEvent?>(null) }
 
@@ -156,7 +201,7 @@ private fun AdhkariAppRoot(
 
     Box(modifier = Modifier.fillMaxSize()) {
         when {
-            uiState.isLoading -> {
+            rootGate.isLoading -> {
                 // Keep a neutral background while persisted state loads to avoid flashing the main screen.
                 Box(
                     modifier = Modifier
@@ -165,9 +210,13 @@ private fun AdhkariAppRoot(
                 )
             }
 
-            !uiState.settings.onboardingCompleted -> {
+            !rootGate.onboardingCompleted -> {
                 OnboardingOverlay(
-                    permissionHealth = uiState.permissionHealth,
+                    permissionHealth = rootGate.onboardingHealth ?: PermissionHealthState(
+                        notificationsGranted = true,
+                        exactAlarmsAllowed = true,
+                        batteryUnrestricted = true
+                    ),
                     onPermissionResult = viewModel::refreshPermissionHealth,
                     onComplete = viewModel::completeOnboarding
                 )
@@ -176,7 +225,6 @@ private fun AdhkariAppRoot(
             else -> {
                 MainContent(
                     viewModel = viewModel,
-                    uiState = uiState,
                     snackbarHostState = snackbarHostState,
                     activeCelebration = activeCelebration,
                     onSetCelebration = { activeCelebration = it },
@@ -191,7 +239,6 @@ private fun AdhkariAppRoot(
 @Composable
 private fun MainContent(
     viewModel: AdhkariViewModel,
-    uiState: com.ns.adhkari.ui.AdhkariUiState,
     snackbarHostState: SnackbarHostState,
     activeCelebration: CelebrationEvent?,
     onSetCelebration: (CelebrationEvent?) -> Unit,
@@ -200,8 +247,32 @@ private fun MainContent(
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val isOnMainRoute = navBackStackEntry?.destination?.route == AdhkariRoutes.MAIN ||
-        navBackStackEntry?.destination?.route == null
+    val currentRoute = navBackStackEntry?.destination?.route
+    val isOnMainRoute = currentRoute == AdhkariRoutes.MAIN || currentRoute == null
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    var showFpsHud by remember { mutableStateOf(false) }
+    val frameMonitoringActive = showFpsHud || currentRoute == AdhkariRoutes.PERFORMANCE
+    val frameSession = remember(activity) { activity?.let { FrameMetricsSession(it) } }
+
+    DisposableEffect(frameSession, frameMonitoringActive) {
+        if (frameSession != null && frameMonitoringActive) {
+            frameSession.start()
+        }
+        onDispose {
+            frameSession?.stop()
+        }
+    }
+
+    LaunchedEffect(frameSession, frameMonitoringActive) {
+        if (frameSession != null && frameMonitoringActive) {
+            while (true) {
+                frameSession.refreshSnapshot()
+                delay(450)
+            }
+        }
+    }
 
     // Deep-link directly to Reader when launched from a Morning or Evening notification
     LaunchedEffect(pendingLaunchPeriodKey) {
@@ -250,19 +321,32 @@ private fun MainContent(
                 val coroutineScope = rememberCoroutineScope()
                 val bottomNavReserve = 96.dp
 
-                val goHome: () -> Unit = remember(pagerState, coroutineScope) {
-                    {
-                        coroutineScope.launch {
-                            pagerState.animateScrollToPage(AdhkariTab.HOME.ordinal)
+                val notificationsGrantedFlow = remember(viewModel) {
+                    viewModel.uiState.map { it.permissionHealth.notificationsGranted }.distinctUntilChanged()
+                }
+                val notificationsGranted by notificationsGrantedFlow.collectAsStateWithLifecycle(
+                    initialValue = viewModel.uiState.value.permissionHealth.notificationsGranted
+                )
+
+                val navigateToTab: (AdhkariTab) -> Unit = remember(pagerState, coroutineScope) {
+                    { tab ->
+                        val target = tab.ordinal
+                        if (target != pagerState.currentPage) {
+                            coroutineScope.launch {
+                                if (abs(target - pagerState.currentPage) > 1) {
+                                    pagerState.scrollToPage(target)
+                                } else {
+                                    pagerState.animateScrollToPage(target)
+                                }
+                            }
                         }
                     }
                 }
-                val goMisbaha: () -> Unit = remember(pagerState, coroutineScope) {
-                    {
-                        coroutineScope.launch {
-                            pagerState.animateScrollToPage(AdhkariTab.MISBAHA.ordinal)
-                        }
-                    }
+                val goHome: () -> Unit = remember(navigateToTab) {
+                    { navigateToTab(AdhkariTab.HOME) }
+                }
+                val goMisbaha: () -> Unit = remember(navigateToTab) {
+                    { navigateToTab(AdhkariTab.MISBAHA) }
                 }
                 val onOpenReader: (AdhkarPeriod) -> Unit = remember(navController) {
                     { period ->
@@ -281,27 +365,26 @@ private fun MainContent(
                         navController.navigate(AdhkariRoutes.readerRoute("recovery"))
                     }
                 }
-                val onSelectTab: (AdhkariTab) -> Unit = remember(pagerState, coroutineScope) {
-                    { tab ->
-                        coroutineScope.launch {
-                            pagerState.animateScrollToPage(tab.ordinal)
-                        }
-                    }
-                }
 
                 BackHandler(enabled = pagerState.currentPage != AdhkariTab.HOME.ordinal, onBack = goHome)
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     HorizontalPager(
                         state = pagerState,
-                        beyondViewportPageCount = 1,
+                        beyondViewportPageCount = 0,
                         key = { page -> AdhkariTab.entries[page].key },
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
                         when (AdhkariTab.entries[page]) {
                             AdhkariTab.HOME -> {
+                                val homeStateFlow = remember(viewModel) {
+                                    viewModel.uiState.map { s -> homeSlice(s) }.distinctUntilChanged()
+                                }
+                                val homeState by homeStateFlow.collectAsStateWithLifecycle(
+                                    initialValue = remember(viewModel) { homeSlice(viewModel.uiState.value) }
+                                )
                                 HomeScreen(
-                                    uiState = uiState,
+                                    uiState = homeState,
                                     onOpenReader = onOpenReader,
                                     onOpenCategory = onOpenCategory,
                                     onOpenRecovery = onOpenRecovery,
@@ -315,8 +398,14 @@ private fun MainContent(
                             }
 
                             AdhkariTab.MISBAHA -> {
+                                val misbahaStateFlow = remember(viewModel) {
+                                    viewModel.uiState.map { s -> misbahaSlice(s) }.distinctUntilChanged()
+                                }
+                                val misbahaState by misbahaStateFlow.collectAsStateWithLifecycle(
+                                    initialValue = remember(viewModel) { misbahaSlice(viewModel.uiState.value) }
+                                )
                                 MisbahaScreen(
-                                    uiState = uiState,
+                                    uiState = misbahaState,
                                     onTapTasbih = viewModel::tapTasbih,
                                     onUndoTap = viewModel::undoTasbihTap,
                                     onResetCurrent = viewModel::resetTasbihCurrent,
@@ -334,8 +423,14 @@ private fun MainContent(
                             }
 
                             AdhkariTab.REMINDERS -> {
+                                val remindersStateFlow = remember(viewModel) {
+                                    viewModel.uiState.map { s -> remindersSlice(s) }.distinctUntilChanged()
+                                }
+                                val remindersState by remindersStateFlow.collectAsStateWithLifecycle(
+                                    initialValue = remember(viewModel) { remindersSlice(viewModel.uiState.value) }
+                                )
                                 RemindersScreen(
-                                    uiState = uiState,
+                                    uiState = remindersState,
                                     onAddSlot = viewModel::addReminderSlot,
                                     onToggleSlot = viewModel::toggleReminderSlot,
                                     onUpdateSlotTime = viewModel::updateReminderSlotTime,
@@ -362,8 +457,14 @@ private fun MainContent(
                             }
 
                             AdhkariTab.SETTINGS -> {
+                                val settingsStateFlow = remember(viewModel) {
+                                    viewModel.uiState.map { s -> settingsSlice(s) }.distinctUntilChanged()
+                                }
+                                val settingsState by settingsStateFlow.collectAsStateWithLifecycle(
+                                    initialValue = remember(viewModel) { settingsSlice(viewModel.uiState.value) }
+                                )
                                 SettingsScreen(
-                                    uiState = uiState,
+                                    uiState = settingsState,
                                     onFontChange = viewModel::setFontChoice,
                                     onFontSizeChange = viewModel::setFontSize,
                                     onLineHeightChange = viewModel::setLineHeight,
@@ -378,6 +479,11 @@ private fun MainContent(
                                     onPermissionResult = viewModel::refreshPermissionHealth,
                                     onExportBackup = viewModel::exportBackupToUri,
                                     onImportBackup = viewModel::importBackupFromUri,
+                                    onOpenPerformanceTests = {
+                                        navController.navigate(AdhkariRoutes.PERFORMANCE) {
+                                            launchSingleTop = true
+                                        }
+                                    },
                                     onBack = goHome,
                                     showBackButton = false,
                                     bottomNavReserve = bottomNavReserve
@@ -388,8 +494,8 @@ private fun MainContent(
 
                     FloatingBottomNavBar(
                         currentPage = pagerState.currentPage,
-                        showRemindersAlertDot = !uiState.permissionHealth.notificationsGranted,
-                        onSelectTab = onSelectTab,
+                        showRemindersAlertDot = !notificationsGranted,
+                        onSelectTab = navigateToTab,
                         modifier = Modifier.align(Alignment.BottomCenter)
                     )
                 }
@@ -401,47 +507,125 @@ private fun MainContent(
             ) { backStackEntry ->
                 val mode = backStackEntry.arguments?.getString("mode") ?: AdhkarPeriod.MORNING.key
                 val isRecovery = mode == "recovery"
-                val category = if (mode.startsWith("cat_")) {
-                    AdhkarCategory.fromKey(mode.removePrefix("cat_"))
-                } else null
-                val period = if (isRecovery || category != null) null else AdhkarPeriod.fromKey(mode)
+                val category = remember(mode) {
+                    if (mode.startsWith("cat_")) {
+                        AdhkarCategory.fromKey(mode.removePrefix("cat_"))
+                    } else null
+                }
+                val period = remember(mode, isRecovery, category) {
+                    if (isRecovery || category != null) null else AdhkarPeriod.fromKey(mode)
+                }
 
-                ReaderScreen(
-                    uiState = uiState,
-                    period = period,
-                    category = category,
-                    isRecoveryMode = isRecovery,
-                    activeCelebration = activeCelebration,
-                    onDismissCelebration = {
+                val readerStateFlow = remember(viewModel, isRecovery, category, period) {
+                    viewModel.uiState.map { s ->
+                        readerSlice(s, isRecovery = isRecovery, category = category, period = period)
+                    }.distinctUntilChanged()
+                }
+                val readerState by readerStateFlow.collectAsStateWithLifecycle(
+                    initialValue = remember(viewModel, isRecovery, category, period) {
+                        readerSlice(viewModel.uiState.value, isRecovery = isRecovery, category = category, period = period)
+                    }
+                )
+
+                val onDismissCelebration = remember(navController, onSetCelebration) {
+                    {
                         onSetCelebration(null)
                         navController.popBackStack(AdhkariRoutes.MAIN, inclusive = false)
-                    },
-                    onTapItem = { item ->
+                        Unit
+                    }
+                }
+                val onTapItem: (com.ns.adhkari.model.DhikrItem) -> Unit = remember(viewModel, isRecovery, category, period) {
+                    { item ->
                         when {
                             isRecovery -> viewModel.tapRecoveryDhikr(item)
                             category != null -> viewModel.tapCategoryDhikr(item)
                             period != null -> viewModel.tapDhikr(period, item)
                         }
-                    },
-                    onMarkItemDone = { item ->
+                    }
+                }
+                val onMarkItemDone: (com.ns.adhkari.model.DhikrItem) -> Unit = remember(viewModel, period) {
+                    { item ->
                         if (period != null) viewModel.markDhikrDone(period, item)
-                    },
-                    onMarkRemainingDone = {
+                    }
+                }
+                val onMarkRemainingDone: () -> Unit = remember(viewModel, category, period) {
+                    {
                         when {
                             category != null -> viewModel.markCategoryRemainingDone()
                             period != null -> viewModel.markRemainingDone(period)
                         }
-                    },
-                    onResetSession = {
+                    }
+                }
+                val onResetSession: () -> Unit = remember(viewModel, category, period) {
+                    {
                         when {
                             category != null -> viewModel.resetCategorySession()
                             period != null -> viewModel.resetSession(period)
                         }
-                    },
+                    }
+                }
+                val onBack: () -> Unit = remember(navController) {
+                    {
+                        navController.popBackStack()
+                        Unit
+                    }
+                }
+
+                ReaderScreen(
+                    uiState = readerState,
+                    period = period,
+                    category = category,
+                    isRecoveryMode = isRecovery,
+                    activeCelebration = activeCelebration,
+                    onDismissCelebration = onDismissCelebration,
+                    onTapItem = onTapItem,
+                    onMarkItemDone = onMarkItemDone,
+                    onMarkRemainingDone = onMarkRemainingDone,
+                    onResetSession = onResetSession,
                     onToggleViewMode = viewModel::setViewMode,
+                    onBack = onBack
+                )
+            }
+
+            composable(AdhkariRoutes.PERFORMANCE) {
+                val perfStateFlow = remember(viewModel) {
+                    viewModel.uiState.map { s -> s.morningItems to s.settings }.distinctUntilChanged()
+                }
+                val (sampleItems, settings) = perfStateFlow.collectAsStateWithLifecycle(
+                    initialValue = remember(viewModel) {
+                        val s = viewModel.uiState.value
+                        s.morningItems to s.settings
+                    }
+                ).value
+                val statsFlow = remember(frameSession) {
+                    frameSession?.stats ?: kotlinx.coroutines.flow.MutableStateFlow(
+                        com.ns.adhkari.perf.FrameStatsSnapshot()
+                    )
+                }
+
+                PerformanceTestScreen(
+                    sampleItems = sampleItems,
+                    settings = settings,
+                    frameSession = frameSession,
+                    statsFlow = statsFlow,
+                    hudEnabled = showFpsHud,
+                    onToggleHud = { showFpsHud = it },
                     onBack = { navController.popBackStack() }
                 )
             }
+        }
+
+        if (showFpsHud && frameSession != null && currentRoute != AdhkariRoutes.PERFORMANCE) {
+            FpsOverlayHud(
+                statsFlow = frameSession.stats,
+                onOpenPerfScreen = {
+                    navController.navigate(AdhkariRoutes.PERFORMANCE) {
+                        launchSingleTop = true
+                    }
+                },
+                onClose = { showFpsHud = false },
+                modifier = Modifier.align(Alignment.TopEnd)
+            )
         }
 
         SnackbarHost(
@@ -452,5 +636,105 @@ private fun MainContent(
                 .padding(bottom = if (isOnMainRoute) 92.dp else 16.dp)
         )
     }
+}
+
+private fun homeSlice(s: AdhkariUiState): AdhkariUiState = AdhkariUiState(
+    isLoading = false,
+    logicalDate = "",
+    morningItems = s.morningItems,
+    eveningItems = s.eveningItems,
+    categoryCounts = s.categoryCounts,
+    streakState = s.streakState,
+    effectiveStreak = s.effectiveStreak,
+    progress = DailySessionProgress(""),
+    companionStatus = s.companionStatus,
+    morningStatus = s.morningStatus,
+    eveningStatus = s.eveningStatus,
+    morningProgressFraction = s.morningProgressFraction,
+    eveningProgressFraction = s.eveningProgressFraction,
+    morningMinutesLeft = s.morningMinutesLeft,
+    eveningMinutesLeft = s.eveningMinutesLeft,
+    reminderConfig = ReminderConfig(activeSnoozes = s.reminderConfig.activeSnoozes),
+    permissionHealth = PermissionHealthState(
+        notificationsGranted = s.permissionHealth.notificationsGranted,
+        exactAlarmsAllowed = true,
+        batteryUnrestricted = true
+    ),
+    tasbihState = TasbihState(
+        presets = s.tasbihState.presets,
+        selectedPresetId = s.tasbihState.selectedPresetId,
+        todayCount = s.tasbihState.todayCount,
+        totalAllTimeCount = s.tasbihState.totalAllTimeCount
+    )
+)
+
+private fun misbahaSlice(s: AdhkariUiState): AdhkariUiState = AdhkariUiState(
+    isLoading = false,
+    logicalDate = "",
+    progress = DailySessionProgress(""),
+    settings = AppSettings(fontChoice = s.settings.fontChoice),
+    tasbihState = s.tasbihState
+)
+
+private fun remindersSlice(s: AdhkariUiState): AdhkariUiState = AdhkariUiState(
+    isLoading = false,
+    logicalDate = "",
+    progress = DailySessionProgress(""),
+    reminderConfig = s.reminderConfig,
+    permissionHealth = s.permissionHealth
+)
+
+private fun settingsSlice(s: AdhkariUiState): AdhkariUiState = AdhkariUiState(
+    isLoading = false,
+    logicalDate = "",
+    progress = DailySessionProgress(""),
+    settings = s.settings,
+    permissionHealth = s.permissionHealth
+)
+
+private fun readerSlice(
+    s: AdhkariUiState,
+    isRecovery: Boolean,
+    category: AdhkarCategory?,
+    period: AdhkarPeriod?
+): AdhkariUiState = when {
+    isRecovery -> AdhkariUiState(
+        isLoading = false,
+        logicalDate = "",
+        recoveryItems = s.recoveryItems,
+        recoveryRemaining = s.recoveryRemaining,
+        settings = s.settings,
+        progress = DailySessionProgress("")
+    )
+    category != null -> AdhkariUiState(
+        isLoading = false,
+        logicalDate = "",
+        categoryItems = s.categoryItems,
+        categoryRemaining = s.categoryRemaining,
+        settings = s.settings,
+        progress = DailySessionProgress("")
+    )
+    period == AdhkarPeriod.EVENING -> AdhkariUiState(
+        isLoading = false,
+        logicalDate = "",
+        eveningItems = s.eveningItems,
+        settings = s.settings,
+        progress = DailySessionProgress(
+            logicalDate = "",
+            eveningRemaining = s.progress.eveningRemaining,
+            eveningCompleted = s.progress.eveningCompleted
+        )
+    )
+    else -> AdhkariUiState(
+        isLoading = false,
+        logicalDate = "",
+        morningItems = s.morningItems,
+        settings = s.settings,
+        progress = DailySessionProgress(
+            logicalDate = "",
+            morningRemaining = s.progress.morningRemaining,
+            morningCompleted = s.progress.morningCompleted
+        )
+    )
 }
 

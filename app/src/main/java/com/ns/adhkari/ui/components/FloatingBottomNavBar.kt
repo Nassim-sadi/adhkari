@@ -59,7 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ns.adhkari.ui.theme.AmberWarning
+import com.ns.adhkari.ui.theme.AdhkariThemeTokens
 import kotlin.math.roundToInt
 
 enum class AdhkariTab(
@@ -132,7 +132,7 @@ fun FloatingBottomNavBar(
             shadowElevation = 2.dp,
             border = BorderStroke(
                 width = 1.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                color = AdhkariThemeTokens.colors.cardBorder
             )
         ) {
             Box(
@@ -221,7 +221,7 @@ fun FloatingBottomNavBar(
                                             modifier = Modifier
                                                 .size(7.dp)
                                                 .clip(CircleShape)
-                                                .background(AmberWarning)
+                                                .background(AdhkariThemeTokens.colors.warning)
                                         )
                                     }
                                 }

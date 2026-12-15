@@ -56,8 +56,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ns.adhkari.notifications.PermissionHealthHelper
 import com.ns.adhkari.notifications.PermissionHealthState
-import com.ns.adhkari.ui.theme.DoneGreen
-import com.ns.adhkari.ui.theme.MorningGold
+import com.ns.adhkari.ui.theme.AdhkariThemeTokens
+import com.ns.adhkari.ui.theme.doneAccentColor
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.unit.lerp as lerpDp
 import kotlin.math.absoluteValue
@@ -170,10 +170,11 @@ fun OnboardingOverlay(
                                 )
 
                                 if (permissionHealth.notificationsGranted) {
+                                    val doneAccent = doneAccentColor()
                                     Surface(
                                         shape = RoundedCornerShape(16.dp),
-                                        color = DoneGreen.copy(alpha = 0.14f),
-                                        border = BorderStroke(1.dp, DoneGreen.copy(alpha = 0.45f)),
+                                        color = doneAccent.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, doneAccent.copy(alpha = 0.45f)),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
@@ -184,12 +185,12 @@ fun OnboardingOverlay(
                                             Icon(
                                                 imageVector = Icons.Filled.CheckCircle,
                                                 contentDescription = null,
-                                                tint = DoneGreen
+                                                tint = doneAccent
                                             )
                                             Text(
                                                 text = "تم تفعيل الإشعارات بنجاح",
                                                 style = MaterialTheme.typography.titleSmall,
-                                                color = DoneGreen,
+                                                color = doneAccent,
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
@@ -339,9 +340,9 @@ private fun OnboardingStepCard(
         )
 
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, AdhkariThemeTokens.colors.cardBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -357,7 +358,7 @@ private fun OnboardingStepCard(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(MorningGold)
+                                .background(MaterialTheme.colorScheme.secondary)
                         )
                         Text(
                             text = line,

@@ -48,6 +48,9 @@ import com.ns.adhkari.model.AdhkarPeriod
 import com.ns.adhkari.notifications.AdhkariNotifications
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class AdhkariWidgetReceiver : GlanceAppWidgetReceiver() {
@@ -294,9 +297,15 @@ class AdhkariWidget : GlanceAppWidget() {
     }
 
     companion object {
+        private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        @Volatile
+        private var pendingUpdateJob: Job? = null
+
         fun requestUpdate(context: Context) {
             val appContext = context.applicationContext
-            CoroutineScope(Dispatchers.IO).launch {
+            pendingUpdateJob?.cancel()
+            pendingUpdateJob = widgetScope.launch {
+                delay(600)
                 runCatching { AdhkariWidget().updateAll(appContext) }
             }
         }

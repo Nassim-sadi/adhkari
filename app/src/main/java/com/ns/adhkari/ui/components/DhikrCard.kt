@@ -3,7 +3,6 @@ package com.ns.adhkari.ui.components
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -15,7 +14,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,7 +47,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -59,10 +56,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ns.adhkari.model.AppSettings
 import com.ns.adhkari.model.DhikrItem
-import com.ns.adhkari.model.ThemeChoice
-import com.ns.adhkari.ui.theme.DoneGreen
-import com.ns.adhkari.ui.theme.DoneGreenContainer
-import com.ns.adhkari.ui.theme.DoneGreenDarkContainer
+import com.ns.adhkari.ui.theme.AdhkariThemeTokens
+import com.ns.adhkari.ui.theme.doneAccentColor
+import com.ns.adhkari.ui.theme.doneContainerColor
+import com.ns.adhkari.ui.theme.doneMutedColor
+import com.ns.adhkari.ui.theme.tabularNumbers
 import com.ns.adhkari.ui.theme.toFontFamily
 
 @Composable
@@ -75,61 +73,42 @@ fun DhikrCard(
     isPagerCard: Boolean = false
 ) {
     val isDone = remaining <= 0
-    val progress = if (item.targetCount > 0) {
-        (item.targetCount - remaining).toFloat() / item.targetCount.toFloat()
+    val targetProgress = if (item.targetCount > 0) {
+        ((item.targetCount - remaining).toFloat() / item.targetCount.toFloat()).coerceIn(0f, 1f)
     } else 1f
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "dhikr_progress"
-    )
 
-    val doneContainer = if (settings.themeChoice == ThemeChoice.LIGHT) {
-        DoneGreenContainer.copy(alpha = 0.45f)
+    val animatedProgress = if (item.targetCount > 1) {
+        animateFloatAsState(
+            targetValue = targetProgress,
+            animationSpec = tween(durationMillis = 160),
+            label = "dhikr_progress"
+        ).value
     } else {
-        DoneGreenDarkContainer.copy(alpha = 0.5f)
+        targetProgress
     }
+
+    val tokens = AdhkariThemeTokens.colors
+    val doneAccent = tokens.success
+    val doneContainer = tokens.successContainer
+    val doneMuted = tokens.successMuted
 
     val containerColor by animateColorAsState(
         targetValue = if (isDone) doneContainer else MaterialTheme.colorScheme.surface,
-        animationSpec = tween(durationMillis = 200),
+        animationSpec = tween(durationMillis = 160),
         label = "card_bg"
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (isDone) DoneGreen.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
-        animationSpec = tween(durationMillis = 200),
-        label = "card_border"
-    )
-
-    val cardInteraction = remember { MutableInteractionSource() }
-    val isCardPressed by cardInteraction.collectIsPressedAsState()
-    val cardScale by animateFloatAsState(
-        targetValue = if (isCardPressed && !isDone && settings.tapAnywhereToCount) 0.985f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "dhikr_card_press"
-    )
-
-    val counterInteraction = remember { MutableInteractionSource() }
-    val isCounterPressed by counterInteraction.collectIsPressedAsState()
-    val counterScale by animateFloatAsState(
-        targetValue = when {
-            isCounterPressed -> 0.90f
-            isDone -> 1.06f
-            else -> 1f
-        },
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "dhikr_counter_scale"
-    )
+    val borderColor = if (isDone) {
+        doneAccent.copy(alpha = 0.45f)
+    } else {
+        tokens.cardBorder
+    }
 
     val context = LocalContext.current
     val arabicFont: FontFamily = settings.fontChoice.toFontFamily()
     val displayArabic = if (settings.showTashkeel) item.arabic else item.arabicPlain
     var showVirtueExpanded by remember(item.id) { mutableStateOf(false) }
 
-    val onShareClick = remember(item.id, displayArabic) {
+    val onShareClick = remember(item.id, settings.showTashkeel) {
         {
             val shareBody = buildString {
                 append(item.title)
@@ -153,12 +132,8 @@ fun DhikrCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = cardScale
-                scaleY = cardScale
-            }
             .testTag("dhikr_card_${item.id}"),
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.large,
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
         tonalElevation = 0.dp
@@ -168,6 +143,7 @@ fun DhikrCard(
                 .fillMaxWidth()
                 .then(
                     if (settings.tapAnywhereToCount && !isDone) {
+                        val cardInteraction = remember { MutableInteractionSource() }
                         Modifier.clickable(
                             interactionSource = cardInteraction,
                             indication = ripple(),
@@ -177,7 +153,6 @@ fun DhikrCard(
                         Modifier
                     }
                 )
-                .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -191,13 +166,13 @@ fun DhikrCard(
                     Text(
                         text = item.title,
                         style = MaterialTheme.typography.titleMedium,
-                        color = if (isDone) DoneGreen else MaterialTheme.colorScheme.primary
+                        color = if (isDone) doneAccent else MaterialTheme.colorScheme.primary
                     )
                     if (item.targetCount > 1) {
                         Text(
                             text = if (isDone) "اكتمل العدد (${item.targetCount})" else "التكرار المطلوب: ${item.targetCount} مرة",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (isDone) doneMuted else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -211,7 +186,7 @@ fun DhikrCard(
                     Icon(
                         imageVector = Icons.Outlined.Share,
                         contentDescription = "مشاركة الذكر",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (isDone) doneMuted else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -221,14 +196,8 @@ fun DhikrCard(
                     modifier = Modifier
                         .size(58.dp)
                         .minimumInteractiveComponentSize()
-                        .graphicsLayer {
-                            scaleX = counterScale
-                            scaleY = counterScale
-                        }
                         .clip(CircleShape)
                         .clickable(
-                            interactionSource = counterInteraction,
-                            indication = ripple(),
                             enabled = !isDone,
                             onClick = onTapCount
                         )
@@ -238,21 +207,21 @@ fun DhikrCard(
                     CircularProgressIndicator(
                         progress = { animatedProgress },
                         modifier = Modifier.size(54.dp),
-                        color = if (isDone) DoneGreen else MaterialTheme.colorScheme.secondary,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (isDone) doneAccent else MaterialTheme.colorScheme.secondary,
+                        trackColor = if (isDone) doneAccent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant,
                         strokeWidth = 4.dp
                     )
                     if (isDone) {
                         Icon(
                             imageVector = Icons.Filled.Check,
                             contentDescription = "مكتمل",
-                            tint = DoneGreen,
+                            tint = doneAccent,
                             modifier = Modifier.size(24.dp)
                         )
                     } else {
                         Text(
                             text = remaining.toString(),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.tabularNumbers,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -266,7 +235,7 @@ fun DhikrCard(
                 fontFamily = arabicFont,
                 fontSize = settings.fontSizeSp.sp,
                 lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDone) 0.72f else 1f),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDone) 0.84f else 1f),
                 textAlign = TextAlign.Start,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -275,6 +244,7 @@ fun DhikrCard(
 
             // Reference & Virtue collapsible footer
             if (settings.showReferences && (item.reference.isNotBlank() || item.virtue.isNotBlank())) {
+                val footerColor = if (isDone) doneMuted else MaterialTheme.colorScheme.onSurfaceVariant
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier
@@ -293,13 +263,13 @@ fun DhikrCard(
                             Icon(
                                 imageVector = Icons.Outlined.MenuBook,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = footerColor,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = item.reference.ifBlank { item.source },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = footerColor
                             )
                         }
                         if (item.virtue.isNotBlank()) {
@@ -314,7 +284,7 @@ fun DhikrCard(
                                         Icons.Outlined.ExpandMore
                                     },
                                     contentDescription = "عرض الفضل",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = footerColor
                                 )
                             }
                         }
@@ -327,7 +297,11 @@ fun DhikrCard(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            color = if (isDone) {
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                            },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(

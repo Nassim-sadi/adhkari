@@ -51,8 +51,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Calendar
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 @Immutable
 data class AdhkariUiState(
@@ -118,6 +121,13 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
 
     private val logicalDayRefreshTick = MutableStateFlow(0)
 
+    private val progressWriteMutex = Mutex()
+    private val tasbihWriteMutex = Mutex()
+    private val settingsWriteMutex = Mutex()
+    private val pendingProgressWrites = AtomicInteger(0)
+    private val pendingTasbihWrites = AtomicInteger(0)
+    private val pendingSettingsWrites = AtomicInteger(0)
+
     @Volatile
     private var pendingEnableOverlayAfterGrant = false
 
@@ -166,69 +176,97 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             ) { (settings, streak, triple), _ ->
                 val (progress, reminders, tasbih) = triple
                 val today = DailyResetCalculator.logicalDateFor()
-                val normalizedProgress = if (progress.logicalDate == today) {
-                    progress
+                val current = _uiState.value
+                val effectiveSettings = if (pendingSettingsWrites.get() > 0) current.settings else settings
+                val rawProgress = if (pendingProgressWrites.get() > 0) current.progress else progress
+                val rawTasbih = if (pendingTasbihWrites.get() > 0) current.tasbihState else tasbih
+
+                val normalizedProgress = if (rawProgress.logicalDate == today) {
+                    rawProgress
                 } else {
                     DailySessionProgress(logicalDate = today)
                 }
-                val normalizedTasbih = TasbihEngine.normalizeForToday(tasbih, today)
+                val normalizedTasbih = TasbihEngine.normalizeForToday(rawTasbih, today)
 
-                val companion = StreakEngine.evaluateCompanion(
-                    streakState = streak,
-                    todayProgress = normalizedProgress,
-                    rule = settings.streakRule,
-                    todayLogicalDate = today
-                )
-
-                val effectiveStreak = StreakEngine.effectiveStreakCount(streak, today)
-                val morningStatus = SessionTracker.sessionStatus(
-                    morning,
-                    normalizedProgress.morningRemaining,
-                    normalizedProgress.morningCompleted
-                )
-                val eveningStatus = SessionTracker.sessionStatus(
-                    evening,
-                    normalizedProgress.eveningRemaining,
-                    normalizedProgress.eveningCompleted
-                )
-
-                _uiState.value.copy(
-                    isLoading = false,
-                    logicalDate = today,
-                    settings = settings,
-                    streakState = streak,
-                    effectiveStreak = effectiveStreak,
+                buildUpdatedUiState(
+                    base = current,
+                    morning = morning,
+                    evening = evening,
+                    today = today,
+                    settings = effectiveSettings,
+                    streak = streak,
                     progress = normalizedProgress,
-                    companionStatus = companion,
-                    morningStatus = morningStatus,
-                    eveningStatus = eveningStatus,
-                    morningProgressFraction = SessionTracker.progressFraction(
-                        morning,
-                        normalizedProgress.morningRemaining,
-                        normalizedProgress.morningCompleted
-                    ),
-                    eveningProgressFraction = SessionTracker.progressFraction(
-                        evening,
-                        normalizedProgress.eveningRemaining,
-                        normalizedProgress.eveningCompleted
-                    ),
-                    morningMinutesLeft = SessionTracker.estimatedMinutesRemaining(
-                        morning,
-                        normalizedProgress.morningRemaining,
-                        normalizedProgress.morningCompleted
-                    ),
-                    eveningMinutesLeft = SessionTracker.estimatedMinutesRemaining(
-                        evening,
-                        normalizedProgress.eveningRemaining,
-                        normalizedProgress.eveningCompleted
-                    ),
-                    reminderConfig = reminders,
-                    tasbihState = normalizedTasbih
+                    reminders = reminders,
+                    tasbih = normalizedTasbih
                 )
             }.collect { nextState ->
                 _uiState.value = nextState
             }
         }
+    }
+
+    private fun buildUpdatedUiState(
+        base: AdhkariUiState,
+        morning: List<DhikrItem>,
+        evening: List<DhikrItem>,
+        today: String,
+        settings: AppSettings,
+        streak: StreakState,
+        progress: DailySessionProgress,
+        reminders: ReminderConfig,
+        tasbih: TasbihState
+    ): AdhkariUiState {
+        val companion = StreakEngine.evaluateCompanion(
+            streakState = streak,
+            todayProgress = progress,
+            rule = settings.streakRule,
+            todayLogicalDate = today
+        )
+        val effectiveStreak = StreakEngine.effectiveStreakCount(streak, today)
+        val morningStatus = SessionTracker.sessionStatus(
+            morning,
+            progress.morningRemaining,
+            progress.morningCompleted
+        )
+        val eveningStatus = SessionTracker.sessionStatus(
+            evening,
+            progress.eveningRemaining,
+            progress.eveningCompleted
+        )
+
+        return base.copy(
+            isLoading = false,
+            logicalDate = today,
+            settings = settings,
+            streakState = streak,
+            effectiveStreak = effectiveStreak,
+            progress = progress,
+            companionStatus = companion,
+            morningStatus = morningStatus,
+            eveningStatus = eveningStatus,
+            morningProgressFraction = SessionTracker.progressFraction(
+                morning,
+                progress.morningRemaining,
+                progress.morningCompleted
+            ),
+            eveningProgressFraction = SessionTracker.progressFraction(
+                evening,
+                progress.eveningRemaining,
+                progress.eveningCompleted
+            ),
+            morningMinutesLeft = SessionTracker.estimatedMinutesRemaining(
+                morning,
+                progress.morningRemaining,
+                progress.morningCompleted
+            ),
+            eveningMinutesLeft = SessionTracker.estimatedMinutesRemaining(
+                evening,
+                progress.eveningRemaining,
+                progress.eveningCompleted
+            ),
+            reminderConfig = reminders,
+            tasbihState = tasbih
+        )
     }
 
     fun refreshPermissionHealth() {
@@ -256,41 +294,125 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun tapDhikr(period: AdhkarPeriod, item: DhikrItem) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val state = _uiState.value
-            val today = DailyResetCalculator.logicalDateFor()
-            val progress = normalizedProgressForToday(state.progress, today)
-            val items = if (period == AdhkarPeriod.MORNING) state.morningItems else state.eveningItems
-            val map = if (period == AdhkarPeriod.MORNING) progress.morningRemaining else progress.eveningRemaining
-
-            val updatedMap = SessionTracker.decrementItem(item, map)
-            applyUpdatedSessionMap(period, items, updatedMap, progress, today)
+        applySessionMutation(period) { items, map ->
+            SessionTracker.decrementItem(item, map)
         }
     }
 
     fun markDhikrDone(period: AdhkarPeriod, item: DhikrItem) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val state = _uiState.value
-            val today = DailyResetCalculator.logicalDateFor()
-            val progress = normalizedProgressForToday(state.progress, today)
-            val items = if (period == AdhkarPeriod.MORNING) state.morningItems else state.eveningItems
-            val map = if (period == AdhkarPeriod.MORNING) progress.morningRemaining else progress.eveningRemaining
-
-            val updatedMap = SessionTracker.markItemDone(item, map)
-            applyUpdatedSessionMap(period, items, updatedMap, progress, today)
+        applySessionMutation(period) { _, map ->
+            SessionTracker.markItemDone(item, map)
         }
     }
 
     fun markRemainingDone(period: AdhkarPeriod) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val state = _uiState.value
-            val today = DailyResetCalculator.logicalDateFor()
+        applySessionMutation(period) { items, map ->
+            SessionTracker.markAllRemainingDone(items, map)
+        }
+    }
+
+    private fun applySessionMutation(
+        period: AdhkarPeriod,
+        mutateMap: (List<DhikrItem>, Map<String, Int>) -> Map<String, Int>
+    ) {
+        val today = DailyResetCalculator.logicalDateFor()
+        var completedNowOutcome: StreakEngine.CompletionOutcome? = null
+        var updatedProgressToSave: DailySessionProgress? = null
+        var updatedConfigToSave: ReminderConfig? = null
+
+        pendingProgressWrites.incrementAndGet()
+        _uiState.update { state ->
             val progress = normalizedProgressForToday(state.progress, today)
             val items = if (period == AdhkarPeriod.MORNING) state.morningItems else state.eveningItems
             val map = if (period == AdhkarPeriod.MORNING) progress.morningRemaining else progress.eveningRemaining
+            val updatedMap = mutateMap(items, map)
+            if (updatedMap == map) {
+                updatedProgressToSave = null
+                return@update state
+            }
 
-            val updatedMap = SessionTracker.markAllRemainingDone(items, map)
-            applyUpdatedSessionMap(period, items, updatedMap, progress, today)
+            val wasComplete = if (period == AdhkarPeriod.MORNING) progress.morningCompleted else progress.eveningCompleted
+            val isNowComplete = SessionTracker.isSessionComplete(items, updatedMap, wasComplete)
+            var nextProgress = when (period) {
+                AdhkarPeriod.MORNING -> progress.copy(morningRemaining = updatedMap)
+                AdhkarPeriod.EVENING -> progress.copy(eveningRemaining = updatedMap)
+            }
+            var nextStreak = state.streakState
+            var nextConfig = state.reminderConfig
+
+            if (isNowComplete && !wasComplete) {
+                val outcome = StreakEngine.onSessionCompleted(
+                    streakState = state.streakState,
+                    progress = nextProgress,
+                    period = period,
+                    rule = state.settings.streakRule,
+                    todayLogicalDate = today
+                )
+                nextProgress = outcome.updatedProgress
+                nextStreak = outcome.updatedStreak
+                nextConfig = state.reminderConfig.copy(
+                    activeSnoozes = state.reminderConfig.activeSnoozes.filterNot { it.period == period }
+                )
+                completedNowOutcome = outcome
+                updatedConfigToSave = nextConfig
+            }
+            updatedProgressToSave = nextProgress
+
+            buildUpdatedUiState(
+                base = state,
+                morning = state.morningItems,
+                evening = state.eveningItems,
+                today = today,
+                settings = state.settings,
+                streak = nextStreak,
+                progress = nextProgress,
+                reminders = nextConfig,
+                tasbih = state.tasbihState
+            )
+        }
+
+        val progressSnapshot = updatedProgressToSave
+        if (progressSnapshot == null) {
+            pendingProgressWrites.decrementAndGet()
+            return
+        }
+
+        val outcome = completedNowOutcome
+        val configSnapshot = updatedConfigToSave
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                progressWriteMutex.withLock {
+                    storage.saveProgress(_uiState.value.progress)
+                    if (outcome != null && configSnapshot != null) {
+                        storage.saveStreak(outcome.updatedStreak)
+                        AdhkariNotifications.cancelSessionNotification(appContext, period)
+                        _uiState.value.reminderConfig.activeSnoozes
+                            .filter { it.period == period }
+                            .forEach { NotificationScheduler.cancelSnoozeAlarm(appContext, it) }
+                        storage.saveReminderConfig(configSnapshot)
+                        NotificationScheduler.syncAllAlarms(appContext, configSnapshot, _uiState.value.progress)
+                    }
+                }
+                AdhkariWidget.requestUpdate(appContext)
+                if (outcome != null) {
+                    playChimeIfEnabled()
+                    val doubleToday = progressSnapshot.morningCompleted && progressSnapshot.eveningCompleted
+                    _celebrationEvents.emit(
+                        CelebrationEvent(
+                            titleAr = "تقبل الله طاعتك! أتممت ${period.titleAr}",
+                            subtitleAr = if (doubleToday) {
+                                "أكملت الصباح والمساء اليوم — شعلتك في أوج تألقها!"
+                            } else {
+                                "بارك الله فيك، استمر على وردك اليومي."
+                            },
+                            streakCount = outcome.updatedStreak.currentStreak,
+                            isDoubleToday = doubleToday
+                        )
+                    )
+                }
+            } finally {
+                pendingProgressWrites.decrementAndGet()
+            }
         }
     }
 
@@ -326,19 +448,26 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun tapCategoryDhikr(item: DhikrItem) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val state = _uiState.value
-            val cat = state.activeCategory ?: return@launch
+        var completed = false
+        var catTitle = ""
+        var streakCount = 0
+        _uiState.update { state ->
+            val cat = state.activeCategory ?: return@update state
             val items = state.categoryItems[cat].orEmpty()
             val updatedMap = SessionTracker.decrementItem(item, state.categoryRemaining)
-            _uiState.update { it.copy(categoryRemaining = updatedMap) }
-            if (SessionTracker.isSessionComplete(items, updatedMap, alreadyMarkedComplete = false)) {
-                playChimeIfEnabled()
+            completed = SessionTracker.isSessionComplete(items, updatedMap, alreadyMarkedComplete = false)
+            catTitle = cat.titleAr
+            streakCount = state.effectiveStreak
+            state.copy(categoryRemaining = updatedMap)
+        }
+        if (completed) {
+            playChimeIfEnabled()
+            viewModelScope.launch {
                 _celebrationEvents.emit(
                     CelebrationEvent(
-                        titleAr = "تقبل الله! أتممت ${cat.titleAr}",
+                        titleAr = "تقبل الله! أتممت $catTitle",
                         subtitleAr = "بارك الله فيك وكتب لك أجر الذكر وحفظك بحفظه.",
-                        streakCount = state.effectiveStreak,
+                        streakCount = streakCount,
                         isDoubleToday = false
                     )
                 )
@@ -347,21 +476,30 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun markCategoryRemainingDone() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val state = _uiState.value
-            val cat = state.activeCategory ?: return@launch
+        var catTitle = ""
+        var streakCount = 0
+        var hasActive = false
+        _uiState.update { state ->
+            val cat = state.activeCategory ?: return@update state
             val items = state.categoryItems[cat].orEmpty()
             val updatedMap = SessionTracker.markAllRemainingDone(items, state.categoryRemaining)
-            _uiState.update { it.copy(categoryRemaining = updatedMap) }
+            catTitle = cat.titleAr
+            streakCount = state.effectiveStreak
+            hasActive = true
+            state.copy(categoryRemaining = updatedMap)
+        }
+        if (hasActive) {
             playChimeIfEnabled()
-            _celebrationEvents.emit(
-                CelebrationEvent(
-                    titleAr = "تقبل الله! أتممت ${cat.titleAr}",
-                    subtitleAr = "بارك الله فيك وكتب لك أجر الذكر وحفظك بحفظه.",
-                    streakCount = state.effectiveStreak,
-                    isDoubleToday = false
+            viewModelScope.launch {
+                _celebrationEvents.emit(
+                    CelebrationEvent(
+                        titleAr = "تقبل الله! أتممت $catTitle",
+                        subtitleAr = "بارك الله فيك وكتب لك أجر الذكر وحفظك بحفظه.",
+                        streakCount = streakCount,
+                        isDoubleToday = false
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -385,85 +523,32 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun tapRecoveryDhikr(item: DhikrItem) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val state = _uiState.value
+        var completed = false
+        var updatedStreak: StreakState? = null
+        val today = DailyResetCalculator.logicalDateFor()
+        _uiState.update { state ->
             val updatedMap = SessionTracker.decrementItem(item, state.recoveryRemaining)
-            _uiState.update { it.copy(recoveryRemaining = updatedMap) }
-
-            if (SessionTracker.isSessionComplete(state.recoveryItems, updatedMap, alreadyMarkedComplete = false)) {
-                val today = DailyResetCalculator.logicalDateFor()
-                val newStreak = StreakEngine.onQuickRecoveryCompleted(state.streakState, today)
-                storage.saveStreak(newStreak)
+            completed = SessionTracker.isSessionComplete(state.recoveryItems, updatedMap, alreadyMarkedComplete = false)
+            if (completed) {
+                updatedStreak = StreakEngine.onQuickRecoveryCompleted(state.streakState, today)
+            }
+            state.copy(recoveryRemaining = updatedMap)
+        }
+        val finalStreak = updatedStreak
+        if (completed && finalStreak != null) {
+            playChimeIfEnabled()
+            viewModelScope.launch(Dispatchers.IO) {
+                storage.saveStreak(finalStreak)
                 AdhkariWidget.requestUpdate(appContext)
-                playChimeIfEnabled()
                 _celebrationEvents.emit(
                     CelebrationEvent(
                         titleAr = "أحسنت! عادت الشعلة للحياة",
                         subtitleAr = "تم إحياء سلسلة ذكرك بوضع الاستعادة السريع.",
-                        streakCount = newStreak.currentStreak,
+                        streakCount = finalStreak.currentStreak,
                         isDoubleToday = false
                     )
                 )
             }
-        }
-    }
-
-    private suspend fun applyUpdatedSessionMap(
-        period: AdhkarPeriod,
-        items: List<DhikrItem>,
-        updatedMap: Map<String, Int>,
-        progress: DailySessionProgress,
-        today: String
-    ) {
-        val wasComplete = if (period == AdhkarPeriod.MORNING) progress.morningCompleted else progress.eveningCompleted
-        val isNowComplete = SessionTracker.isSessionComplete(items, updatedMap, wasComplete)
-
-        var nextProgress = when (period) {
-            AdhkarPeriod.MORNING -> progress.copy(morningRemaining = updatedMap)
-            AdhkarPeriod.EVENING -> progress.copy(eveningRemaining = updatedMap)
-        }
-
-        if (isNowComplete && !wasComplete) {
-            val outcome = StreakEngine.onSessionCompleted(
-                streakState = _uiState.value.streakState,
-                progress = nextProgress,
-                period = period,
-                rule = _uiState.value.settings.streakRule,
-                todayLogicalDate = today
-            )
-            nextProgress = outcome.updatedProgress
-            storage.saveProgress(nextProgress)
-            storage.saveStreak(outcome.updatedStreak)
-
-            // Clear active notification and snooze for this period and sync smart auto-cancel
-            AdhkariNotifications.cancelSessionNotification(appContext, period)
-            val currentConfig = _uiState.value.reminderConfig
-            val snoozesToCancel = currentConfig.activeSnoozes.filter { it.period == period }
-            snoozesToCancel.forEach { NotificationScheduler.cancelSnoozeAlarm(appContext, it) }
-            val updatedConfig = currentConfig.copy(
-                activeSnoozes = currentConfig.activeSnoozes.filterNot { it.period == period }
-            )
-            storage.saveReminderConfig(updatedConfig)
-            NotificationScheduler.syncAllAlarms(appContext, updatedConfig, nextProgress)
-            AdhkariWidget.requestUpdate(appContext)
-
-            playChimeIfEnabled()
-            val doubleToday = nextProgress.morningCompleted && nextProgress.eveningCompleted
-            _celebrationEvents.emit(
-                CelebrationEvent(
-                    titleAr = "تقبل الله طاعتك! أتممت ${period.titleAr}",
-                    subtitleAr = if (doubleToday) {
-                        "أكملت الصباح والمساء اليوم — شعلتك في أوج تألقها!"
-                    } else {
-                        "بارك الله فيك، استمر على وردك اليومي."
-                    },
-                    streakCount = outcome.updatedStreak.currentStreak,
-                    isDoubleToday = doubleToday
-                )
-            )
-        } else {
-            storage.saveProgress(nextProgress)
-            AdhkariWidget.requestUpdate(appContext)
         }
     }
 
@@ -740,8 +825,29 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun updateSetting(transform: (AppSettings) -> AppSettings) {
+        pendingSettingsWrites.incrementAndGet()
+        _uiState.update { state ->
+            val updatedSettings = transform(state.settings)
+            buildUpdatedUiState(
+                base = state,
+                morning = state.morningItems,
+                evening = state.eveningItems,
+                today = state.logicalDate,
+                settings = updatedSettings,
+                streak = state.streakState,
+                progress = state.progress,
+                reminders = state.reminderConfig,
+                tasbih = state.tasbihState
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            storage.updateSettings(transform)
+            try {
+                settingsWriteMutex.withLock {
+                    storage.updateSettings { _uiState.value.settings }
+                }
+            } finally {
+                pendingSettingsWrites.decrementAndGet()
+            }
         }
     }
 
@@ -749,6 +855,22 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         current: DailySessionProgress,
         today: String
     ): DailySessionProgress = if (current.logicalDate == today) current else DailySessionProgress(logicalDate = today)
+
+    private fun saveTasbihAsync(updateWidget: Boolean = false) {
+        pendingTasbihWrites.incrementAndGet()
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                tasbihWriteMutex.withLock {
+                    storage.saveTasbihState(_uiState.value.tasbihState)
+                }
+                if (updateWidget) {
+                    AdhkariWidget.requestUpdate(appContext)
+                }
+            } finally {
+                pendingTasbihWrites.decrementAndGet()
+            }
+        }
+    }
 
     // Misbaha (Tasbih) Counter Actions
     fun tapTasbih() {
@@ -765,11 +887,10 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         if (outcome.completedRoundNow) {
             playChimeIfEnabled()
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            storage.saveTasbihState(outcome.updatedState)
-            AdhkariWidget.requestUpdate(appContext)
-            if (outcome.completedRoundNow) {
-                val target = outcome.updatedState.activePreset.targetCount
+        saveTasbihAsync(updateWidget = true)
+        if (outcome.completedRoundNow) {
+            val target = outcome.updatedState.activePreset.targetCount
+            viewModelScope.launch {
                 _snackbarEvents.emit("تقبل الله! أتممت دورة ($target)")
             }
         }
@@ -779,27 +900,20 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         val today = DailyResetCalculator.logicalDateFor()
         val updated = TasbihEngine.onUndo(_uiState.value.tasbihState, today)
         _uiState.update { it.copy(tasbihState = updated) }
-        viewModelScope.launch(Dispatchers.IO) {
-            storage.saveTasbihState(updated)
-            AdhkariWidget.requestUpdate(appContext)
-        }
+        saveTasbihAsync(updateWidget = true)
     }
 
     fun resetTasbihCurrent() {
         val updated = TasbihEngine.onResetCurrent(_uiState.value.tasbihState)
         _uiState.update { it.copy(tasbihState = updated) }
-        viewModelScope.launch(Dispatchers.IO) {
-            storage.saveTasbihState(updated)
-            AdhkariWidget.requestUpdate(appContext)
-        }
+        saveTasbihAsync(updateWidget = true)
     }
 
     fun resetTasbihRounds() {
         val updated = TasbihEngine.onResetRounds(_uiState.value.tasbihState)
         _uiState.update { it.copy(tasbihState = updated) }
-        viewModelScope.launch(Dispatchers.IO) {
-            storage.saveTasbihState(updated)
-            AdhkariWidget.requestUpdate(appContext)
+        saveTasbihAsync(updateWidget = true)
+        viewModelScope.launch {
             _snackbarEvents.emit("تمت إعادة ضبط عداد الدورات")
         }
     }
@@ -807,24 +921,20 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     fun selectTasbihPreset(presetId: String) {
         val updated = TasbihEngine.onSelectPreset(_uiState.value.tasbihState, presetId)
         _uiState.update { it.copy(tasbihState = updated) }
-        viewModelScope.launch(Dispatchers.IO) {
-            storage.saveTasbihState(updated)
-        }
+        saveTasbihAsync()
     }
 
     fun setTasbihTargetForActivePreset(targetCount: Int) {
         val updated = TasbihEngine.onSetTargetForActivePreset(_uiState.value.tasbihState, targetCount)
         _uiState.update { it.copy(tasbihState = updated) }
-        viewModelScope.launch(Dispatchers.IO) {
-            storage.saveTasbihState(updated)
-        }
+        saveTasbihAsync()
     }
 
     fun addCustomTasbihPreset(phraseAr: String, subtitleAr: String, targetCount: Int) {
         val updated = TasbihEngine.onAddCustomPreset(_uiState.value.tasbihState, phraseAr, subtitleAr, targetCount)
         _uiState.update { it.copy(tasbihState = updated) }
-        viewModelScope.launch(Dispatchers.IO) {
-            storage.saveTasbihState(updated)
+        saveTasbihAsync()
+        viewModelScope.launch {
             _snackbarEvents.emit("تمت إضافة الذكر المخصص")
         }
     }
@@ -832,8 +942,8 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     fun updateCustomTasbihPreset(presetId: String, phraseAr: String, subtitleAr: String, targetCount: Int) {
         val updated = TasbihEngine.onUpdateCustomPreset(_uiState.value.tasbihState, presetId, phraseAr, subtitleAr, targetCount)
         _uiState.update { it.copy(tasbihState = updated) }
-        viewModelScope.launch(Dispatchers.IO) {
-            storage.saveTasbihState(updated)
+        saveTasbihAsync()
+        viewModelScope.launch {
             _snackbarEvents.emit("تم تحديث الذكر المخصص")
         }
     }
@@ -841,8 +951,8 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     fun deleteCustomTasbihPreset(presetId: String) {
         val updated = TasbihEngine.onDeleteCustomPreset(_uiState.value.tasbihState, presetId)
         _uiState.update { it.copy(tasbihState = updated) }
-        viewModelScope.launch(Dispatchers.IO) {
-            storage.saveTasbihState(updated)
+        saveTasbihAsync()
+        viewModelScope.launch {
             _snackbarEvents.emit("تم حذف الذكر المخصص")
         }
     }
@@ -850,9 +960,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     fun setTasbihHapticEnabled(enabled: Boolean) {
         val updated = _uiState.value.tasbihState.copy(hapticEnabled = enabled)
         _uiState.update { it.copy(tasbihState = updated) }
-        viewModelScope.launch(Dispatchers.IO) {
-            storage.saveTasbihState(updated)
-        }
+        saveTasbihAsync()
     }
 
     private fun triggerTasbihVibration(

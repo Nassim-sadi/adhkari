@@ -52,8 +52,9 @@ import androidx.compose.ui.unit.dp
 import com.ns.adhkari.model.CompanionMood
 import com.ns.adhkari.model.CompanionStatus
 import com.ns.adhkari.model.SessionStatus
-import com.ns.adhkari.ui.theme.DoneGreen
-import com.ns.adhkari.ui.theme.MorningGold
+import com.ns.adhkari.ui.theme.AdhkariThemeTokens
+import com.ns.adhkari.ui.theme.doneAccentColor
+import com.ns.adhkari.ui.theme.doneContainerColor
 import kotlin.math.sin
 
 @Composable
@@ -67,13 +68,14 @@ fun StreakCompanionBanner(
     modifier: Modifier = Modifier,
     animate: Boolean = false
 ) {
+    val tokens = AdhkariThemeTokens.colors
     val targetAccent = when (companionStatus.mood) {
-        CompanionMood.SUPER_FLAME -> Color(0xFFF59E0B)
-        CompanionMood.HAPPY_FLAME -> Color(0xFFFB923C)
+        CompanionMood.SUPER_FLAME -> tokens.companionGold
+        CompanionMood.HAPPY_FLAME -> tokens.companionEmber
         CompanionMood.GRACE_EMBER -> MaterialTheme.colorScheme.secondary
-        CompanionMood.SAD_SMOKE -> Color(0xFF94A3B8)
-        CompanionMood.TEARY_ASH -> Color(0xFF64748B)
-        CompanionMood.CRYING_COLD -> Color(0xFF38BDF8)
+        CompanionMood.SAD_SMOKE -> tokens.companionSmoke
+        CompanionMood.TEARY_ASH -> tokens.companionSmoke
+        CompanionMood.CRYING_COLD -> tokens.companionCold
     }
     val accentColor by animateColorAsState(
         targetValue = targetAccent,
@@ -92,11 +94,18 @@ fun StreakCompanionBanner(
                     Modifier
                 }
             ),
-        shape = RoundedCornerShape(24.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (companionStatus.canStartQuickRecovery) {
+                accentColor.copy(alpha = 0.55f)
+            } else {
+                tokens.cardBorder
+            }
+        )
     ) {
         Box(
             modifier = Modifier
@@ -216,14 +225,16 @@ private fun StatusBadgePill(
     status: SessionStatus,
     modifier: Modifier = Modifier
 ) {
+    val tokens = AdhkariThemeTokens.colors
+    val doneAccent = tokens.success
     val bgColor = when (status) {
-        SessionStatus.DONE -> DoneGreen.copy(alpha = 0.16f)
-        SessionStatus.IN_PROGRESS -> MorningGold.copy(alpha = 0.16f)
+        SessionStatus.DONE -> tokens.successContainer
+        SessionStatus.IN_PROGRESS -> tokens.morningContainer
         SessionStatus.PENDING -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
     }
     val fgColor = when (status) {
-        SessionStatus.DONE -> DoneGreen
-        SessionStatus.IN_PROGRESS -> MorningGold
+        SessionStatus.DONE -> doneAccent
+        SessionStatus.IN_PROGRESS -> tokens.morning
         SessionStatus.PENDING -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
@@ -286,13 +297,14 @@ fun CompanionIllustration(
         { 0.5f }
     }
 
+    val tokens = AdhkariThemeTokens.colors
     val bgCircle = when (mood) {
-        CompanionMood.SUPER_FLAME -> Color(0xFFF59E0B).copy(alpha = 0.22f)
-        CompanionMood.HAPPY_FLAME -> Color(0xFFFB923C).copy(alpha = 0.20f)
-        CompanionMood.GRACE_EMBER -> Color(0xFFFBBF24).copy(alpha = 0.14f)
-        CompanionMood.SAD_SMOKE -> Color(0xFF94A3B8).copy(alpha = 0.16f)
-        CompanionMood.TEARY_ASH -> Color(0xFF64748B).copy(alpha = 0.18f)
-        CompanionMood.CRYING_COLD -> Color(0xFF38BDF8).copy(alpha = 0.16f)
+        CompanionMood.SUPER_FLAME -> tokens.companionGold.copy(alpha = 0.18f)
+        CompanionMood.HAPPY_FLAME -> tokens.companionEmber.copy(alpha = 0.18f)
+        CompanionMood.GRACE_EMBER -> tokens.morningContainer
+        CompanionMood.SAD_SMOKE -> tokens.companionSmoke.copy(alpha = 0.16f)
+        CompanionMood.TEARY_ASH -> tokens.companionSmoke.copy(alpha = 0.18f)
+        CompanionMood.CRYING_COLD -> tokens.companionCold.copy(alpha = 0.16f)
     }
 
     val flamePath = remember { Path() }

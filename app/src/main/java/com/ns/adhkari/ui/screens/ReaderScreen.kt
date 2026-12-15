@@ -2,7 +2,6 @@ package com.ns.adhkari.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -62,7 +61,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -78,7 +76,7 @@ import com.ns.adhkari.ui.AdhkariUiState
 import com.ns.adhkari.ui.CelebrationEvent
 import com.ns.adhkari.ui.components.CelebrationOverlay
 import com.ns.adhkari.ui.components.DhikrCard
-import com.ns.adhkari.ui.theme.DoneGreen
+import com.ns.adhkari.ui.theme.doneAccentColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -148,7 +146,7 @@ fun ReaderScreen(
     }
     val animatedHeaderProgress by animateFloatAsState(
         targetValue = progressFraction.coerceIn(0f, 1f),
-        animationSpec = spring(),
+        animationSpec = tween(durationMillis = 180),
         label = "reader_header_progress"
     )
     val viewMode = if (isRecoveryMode) ReaderViewMode.SINGLE_CARD_SWIPE else uiState.settings.preferredViewMode
@@ -164,26 +162,27 @@ fun ReaderScreen(
     val pagerState = rememberPagerState(pageCount = { items.size.coerceAtLeast(1) })
     var lastPage by remember { mutableIntStateOf(0) }
 
+    val currentRemainingMap by rememberUpdatedState(effectiveRemainingMap)
+    val currentAutoAdvance by rememberUpdatedState(uiState.settings.autoAdvanceOnComplete)
+    val currentHapticEnabled by rememberUpdatedState(uiState.settings.hapticOnTap)
+    val currentOnTapItem by rememberUpdatedState(onTapItem)
+    val currentOnMarkItemDone by rememberUpdatedState(onMarkItemDone)
+
     // Hybrid tracking in Single-Card Swipe mode: swiping deliberately past a 1x item marks it done
     LaunchedEffect(pagerState, items, viewMode) {
         if (viewMode == ReaderViewMode.SINGLE_CARD_SWIPE && !isRecoveryMode) {
             snapshotFlow { pagerState.currentPage }.collect { currentPage ->
                 if (currentPage > lastPage && lastPage in items.indices) {
                     val prevItem = items[lastPage]
-                    val rem = SessionTracker.remainingFor(prevItem, effectiveRemainingMap)
+                    val rem = SessionTracker.remainingFor(prevItem, currentRemainingMap)
                     if (prevItem.targetCount == 1 && rem == 1) {
-                        onMarkItemDone(prevItem)
+                        currentOnMarkItemDone(prevItem)
                     }
                 }
                 lastPage = currentPage
             }
         }
     }
-
-    val currentRemainingMap by rememberUpdatedState(effectiveRemainingMap)
-    val currentAutoAdvance by rememberUpdatedState(uiState.settings.autoAdvanceOnComplete)
-    val currentHapticEnabled by rememberUpdatedState(uiState.settings.hapticOnTap)
-    val currentOnTapItem by rememberUpdatedState(onTapItem)
 
     val handleTap: (Int, DhikrItem) -> Unit = remember(items, viewMode, haptic, scope, listState, pagerState) {
         { index, item ->
@@ -284,12 +283,13 @@ fun ReaderScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+                val doneAccent = doneAccentColor()
                 LinearProgressIndicator(
                     progress = { animatedHeaderProgress },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(6.dp),
-                    color = if (progressFraction >= 1f) DoneGreen else MaterialTheme.colorScheme.primary,
+                    color = if (progressFraction >= 1f) doneAccent else MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
 
@@ -369,6 +369,8 @@ fun ReaderScreen(
                     ) {
                         HorizontalPager(
                             state = pagerState,
+                            beyondViewportPageCount = 1,
+                            key = { page -> items.getOrNull(page)?.id ?: page },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f),
@@ -376,6 +378,9 @@ fun ReaderScreen(
                         ) { page ->
                             val item = items[page]
                             val rem = SessionTracker.remainingFor(item, effectiveRemainingMap)
+                            val onTapPageCard = remember(page, item.id, handleTap) {
+                                { handleTap(page, item) }
+                            }
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -386,7 +391,7 @@ fun ReaderScreen(
                                     item = item,
                                     remaining = rem,
                                     settings = uiState.settings,
-                                    onTapCount = { handleTap(page, item) },
+                                    onTapCount = onTapPageCard,
                                     isPagerCard = true
                                 )
                             }

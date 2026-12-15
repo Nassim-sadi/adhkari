@@ -31,12 +31,14 @@ import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -71,8 +73,8 @@ import com.ns.adhkari.model.StreakRule
 import com.ns.adhkari.model.ThemeChoice
 import com.ns.adhkari.notifications.PermissionHealthHelper
 import com.ns.adhkari.ui.AdhkariUiState
-import com.ns.adhkari.ui.theme.AmberWarning
-import com.ns.adhkari.ui.theme.DoneGreen
+import com.ns.adhkari.ui.components.AdhkariSectionCard
+import com.ns.adhkari.ui.theme.AdhkariThemeTokens
 import com.ns.adhkari.ui.theme.toFontFamily
 import kotlin.math.roundToInt
 
@@ -94,6 +96,7 @@ fun SettingsScreen(
     onPermissionResult: () -> Unit,
     onExportBackup: (Uri) -> Unit,
     onImportBackup: (Uri) -> Unit,
+    onOpenPerformanceTests: () -> Unit = {},
     onBack: () -> Unit,
     showBackButton: Boolean = true,
     bottomNavReserve: Dp = 0.dp
@@ -457,6 +460,30 @@ fun SettingsScreen(
                 }
             }
 
+                item(key = "perf_section") {
+                    SettingsSectionCard(title = "الأداء وسلاسة الإطارات") {
+                        Text(
+                            text = "اختبر عدد الإطارات (FPS) وزمن معالجة الواجهة (UI Thread) على المحاكي أو الجهاز أثناء التمرير والنقر السريع.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FilledTonalButton(
+                            onClick = onOpenPerformanceTests,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("open_perf_tests_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Speed,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("فتح مختبر الأداء ومراقب FPS")
+                        }
+                    }
+                }
+
                 item(key = "settings_bottom_spacer", contentType = "spacer") {
                     Spacer(modifier = Modifier.height(20.dp))
                 }
@@ -470,24 +497,8 @@ private fun SettingsSectionCard(
     title: String,
     content: @Composable () -> Unit
 ) {
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.primary
-            )
-            content()
-        }
+    AdhkariSectionCard(title = title) {
+        content()
     }
 }
 
@@ -527,14 +538,15 @@ private fun PermissionHealthTile(
     onClick: () -> Unit,
     testTag: String
 ) {
-    val badgeColor = if (isHealthy) DoneGreen else AmberWarning
+    val tokens = AdhkariThemeTokens.colors
+    val badgeColor = if (isHealthy) tokens.success else tokens.warning
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = badgeColor.copy(alpha = 0.10f),
+        shape = MaterialTheme.shapes.medium,
+        color = if (isHealthy) tokens.successContainer else tokens.warningContainer,
         border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f)),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MaterialTheme.shapes.medium)
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {

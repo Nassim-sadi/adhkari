@@ -41,16 +41,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ns.adhkari.ui.CelebrationEvent
+import com.ns.adhkari.ui.theme.AdhkariThemeTokens
 import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
-
-private val BurstParticleColors = listOf(
-    Color(0xFFF59E0B),
-    Color(0xFFFDE047),
-    Color(0xFF34D399),
-    Color(0xFFFB923C)
-)
 
 @Composable
 fun CelebrationOverlay(
@@ -76,6 +70,12 @@ fun CelebrationOverlay(
         )
     }
 
+    val tokens = AdhkariThemeTokens.colors
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val burstColors = remember(tokens, primaryColor) {
+        listOf(tokens.companionGold, tokens.morning, tokens.success, primaryColor)
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -96,7 +96,7 @@ fun CelebrationOverlay(
                 val y = center.y + (sin(angle) * dist).toFloat()
                 val alpha = (1f - progress).coerceIn(0f, 1f)
                 drawCircle(
-                    color = BurstParticleColors[i % BurstParticleColors.size].copy(alpha = alpha),
+                    color = burstColors[i % burstColors.size].copy(alpha = alpha),
                     radius = (12f - 6f * progress).coerceAtLeast(3f),
                     center = Offset(x, y)
                 )
@@ -104,7 +104,7 @@ fun CelebrationOverlay(
         }
 
         Card(
-            shape = RoundedCornerShape(28.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier
                 .fillMaxWidth()
@@ -124,7 +124,7 @@ fun CelebrationOverlay(
             ) {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = Color(0xFFF59E0B).copy(alpha = 0.18f)
+                    color = tokens.morningContainer
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -134,7 +134,7 @@ fun CelebrationOverlay(
                         Icon(
                             imageVector = Icons.Filled.LocalFireDepartment,
                             contentDescription = null,
-                            tint = Color(0xFFF59E0B),
+                            tint = tokens.companionGold,
                             modifier = Modifier.size(24.dp)
                         )
                         Text(
