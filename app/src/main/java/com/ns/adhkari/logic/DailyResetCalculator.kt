@@ -3,7 +3,7 @@ package com.ns.adhkari.logic
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
-import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 /**
  * Computes logical Adhkar dates using a 03:00 AM local rollover cutoff so
@@ -12,16 +12,46 @@ import java.util.concurrent.TimeUnit
 object DailyResetCalculator {
 
     const val RESET_HOUR_OF_DAY = 3
+    private const val MILLIS_PER_DAY = 86_400_000.0
+
+    @Volatile
+    private var cachedZoneId: String? = null
+    @Volatile
+    private var cachedWindowStartMillis: Long = 0L
+    @Volatile
+    private var cachedWindowEndMillis: Long = 0L
+    @Volatile
+    private var cachedLogicalDate: String? = null
 
     fun logicalDateFor(
         nowMillis: Long = System.currentTimeMillis(),
         timeZone: TimeZone = TimeZone.getDefault()
     ): String {
+        val zoneId = timeZone.id
+        val cached = cachedLogicalDate
+        if (
+            cached != null &&
+            cachedZoneId == zoneId &&
+            nowMillis >= cachedWindowStartMillis &&
+            nowMillis < cachedWindowEndMillis
+        ) {
+            return cached
+        }
         val cal = Calendar.getInstance(timeZone, Locale.US).apply {
             timeInMillis = nowMillis
             add(Calendar.HOUR_OF_DAY, -RESET_HOUR_OF_DAY)
         }
-        return formatYmd(cal)
+        val formatted = formatYmd(cal)
+        val nextCutoff = nextCutoffMillis(nowMillis, timeZone)
+        val prevCutoff = Calendar.getInstance(timeZone, Locale.US).apply {
+            timeInMillis = nextCutoff
+            add(Calendar.DAY_OF_YEAR, -1)
+        }.timeInMillis
+        cachedWindowStartMillis = prevCutoff
+        cachedWindowEndMillis = nextCutoff
+        cachedZoneId = zoneId
+        cachedLogicalDate = formatted
+        return formatted
     }
 
     fun previousLogicalDate(
@@ -36,7 +66,7 @@ object DailyResetCalculator {
 
     /**
      * Returns calendar day difference (laterDate - earlierDate).
-     * Uses local noon to prevent DST 23h/25h off-by-one anomalies.
+     * Uses local noon + rounding to prevent DST 23h/25h off-by-one anomalies.
      */
     fun daysBetween(
         earlierLogicalDate: String,
@@ -46,7 +76,7 @@ object DailyResetCalculator {
         val start = parseNoonCalendar(earlierLogicalDate, timeZone)
         val end = parseNoonCalendar(laterLogicalDate, timeZone)
         val diffMillis = end.timeInMillis - start.timeInMillis
-        return TimeUnit.MILLISECONDS.toDays(diffMillis).toInt()
+        return (diffMillis / MILLIS_PER_DAY).roundToInt()
     }
 
     fun nextCutoffMillis(

@@ -21,13 +21,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,7 +54,6 @@ import com.ns.adhkari.model.AdhkarPeriod
 import com.ns.adhkari.model.AppSettings
 import com.ns.adhkari.model.DailySessionProgress
 import com.ns.adhkari.model.ReminderConfig
-import com.ns.adhkari.model.TasbihState
 import com.ns.adhkari.model.ThemeChoice
 import com.ns.adhkari.notifications.AdhkariNotifications
 import com.ns.adhkari.notifications.PermissionHealthState
@@ -62,6 +64,7 @@ import com.ns.adhkari.ui.components.AdhkariTab
 import com.ns.adhkari.ui.components.FloatingBottomNavBar
 import com.ns.adhkari.ui.components.OnboardingOverlay
 import com.ns.adhkari.ui.screens.HomeScreen
+import com.ns.adhkari.ui.screens.MisbahaHomeCard
 import com.ns.adhkari.ui.screens.MisbahaScreen
 import com.ns.adhkari.ui.screens.ReaderScreen
 import com.ns.adhkari.ui.screens.RemindersScreen
@@ -103,13 +106,17 @@ class MainActivity : ComponentActivity() {
                 ThemeChoice.DARK, ThemeChoice.OLED_BLACK -> true
             }
 
-            LaunchedEffect(isDark) {
-                val barStyle = if (isDark) {
-                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                } else {
-                    SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            val lastAppliedDark = remember { arrayOfNulls<Boolean>(1) }
+            SideEffect {
+                if (lastAppliedDark[0] != isDark) {
+                    lastAppliedDark[0] = isDark
+                    val barStyle = if (isDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    }
+                    enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
                 }
-                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
             }
 
             AdhkariTheme(themeChoice = themeChoice) {
@@ -273,13 +280,13 @@ private fun MainContent(
                 slideOutHorizontally(
                     targetOffsetX = { fullWidth -> -fullWidth / 8 },
                     animationSpec = tween(240, easing = FastOutSlowInEasing)
-                ) + fadeOut(animationSpec = tween(180))
+                )
             },
             popEnterTransition = {
                 slideInHorizontally(
                     initialOffsetX = { fullWidth -> -fullWidth / 8 },
                     animationSpec = tween(240, easing = FastOutSlowInEasing)
-                ) + fadeIn(animationSpec = tween(220))
+                )
             },
             popExitTransition = {
                 slideOutHorizontally(
@@ -340,7 +347,11 @@ private fun MainContent(
                     }
                 }
 
-                BackHandler(enabled = pagerState.currentPage != AdhkariTab.HOME.ordinal, onBack = goHome)
+                PagerBackHandler(pagerState = pagerState, onBack = goHome)
+
+                val misbahaCardSlot: @Composable () -> Unit = remember(viewModel, goMisbaha) {
+                    { HomeMisbahaSummaryCard(viewModel = viewModel, onOpenMisbaha = goMisbaha) }
+                }
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     HorizontalPager(
@@ -367,7 +378,8 @@ private fun MainContent(
                                     onSnoozePickTime = viewModel::snoozeSessionAtTime,
                                     onCancelSnooze = viewModel::cancelSnooze,
                                     onPermissionResult = viewModel::refreshPermissionHealth,
-                                    bottomNavReserve = bottomNavReserve
+                                    bottomNavReserve = bottomNavReserve,
+                                    misbahaCardContent = misbahaCardSlot
                                 )
                             }
 
@@ -461,9 +473,13 @@ private fun MainContent(
                         }
                     }
 
+                    val currentPageProvider = remember(pagerState) { { pagerState.currentPage } }
+                    val pageOffsetProvider = remember(pagerState) {
+                        { pagerState.currentPage + pagerState.currentPageOffsetFraction }
+                    }
                     FloatingBottomNavBar(
-                        currentPage = pagerState.currentPage,
-                        pageOffsetProvider = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
+                        currentPageProvider = currentPageProvider,
+                        pageOffsetProvider = pageOffsetProvider,
                         showRemindersAlertDot = !notificationsGranted,
                         onSelectTab = navigateToTab,
                         modifier = Modifier.align(Alignment.BottomCenter)
@@ -497,6 +513,9 @@ private fun MainContent(
                     }
                 )
 
+                val onClearCelebration = remember<() -> Unit>(onSetCelebration) {
+                    { onSetCelebration(null) }
+                }
                 val onDismissCelebration = remember<() -> Unit>(navController, onSetCelebration) {
                     {
                         onSetCelebration(null)
@@ -507,20 +526,23 @@ private fun MainContent(
                     { item ->
                         when {
                             isRecovery -> viewModel.tapRecoveryDhikr(item)
-                            category != null -> viewModel.tapCategoryDhikr(item)
+                            category != null -> viewModel.tapCategoryDhikr(category, item)
                             period != null -> viewModel.tapDhikr(period, item)
                         }
                     }
                 }
-                val onMarkItemDone: (com.ns.adhkari.model.DhikrItem) -> Unit = remember(viewModel, period) {
+                val onMarkItemDone: (com.ns.adhkari.model.DhikrItem) -> Unit = remember(viewModel, category, period) {
                     { item ->
-                        if (period != null) viewModel.markDhikrDone(period, item)
+                        when {
+                            category != null -> viewModel.markCategoryDhikrDone(category, item)
+                            period != null -> viewModel.markDhikrDone(period, item)
+                        }
                     }
                 }
                 val onMarkRemainingDone: () -> Unit = remember(viewModel, category, period) {
                     {
                         when {
-                            category != null -> viewModel.markCategoryRemainingDone()
+                            category != null -> viewModel.markCategoryRemainingDone(category)
                             period != null -> viewModel.markRemainingDone(period)
                         }
                     }
@@ -528,7 +550,7 @@ private fun MainContent(
                 val onResetSession: () -> Unit = remember(viewModel, category, period) {
                     {
                         when {
-                            category != null -> viewModel.resetCategorySession()
+                            category != null -> viewModel.resetCategorySession(category)
                             period != null -> viewModel.resetSession(period)
                         }
                     }
@@ -546,6 +568,7 @@ private fun MainContent(
                     isRecoveryMode = isRecovery,
                     activeCelebration = activeCelebration,
                     onDismissCelebration = onDismissCelebration,
+                    onClearCelebration = onClearCelebration,
                     onTapItem = onTapItem,
                     onMarkItemDone = onMarkItemDone,
                     onMarkRemainingDone = onMarkRemainingDone,
@@ -564,6 +587,52 @@ private fun MainContent(
                 .padding(bottom = if (isOnMainRoute) 92.dp else 16.dp)
         )
     }
+}
+
+@Composable
+private fun PagerBackHandler(
+    pagerState: PagerState,
+    onBack: () -> Unit
+) {
+    val isNotHome by remember(pagerState) {
+        derivedStateOf { pagerState.currentPage != AdhkariTab.HOME.ordinal }
+    }
+    BackHandler(enabled = isNotHome, onBack = onBack)
+}
+
+@Immutable
+private data class HomeMisbahaSummary(
+    val activePhrase: String,
+    val todayCount: Int,
+    val totalAllTime: Long
+)
+
+@Composable
+private fun HomeMisbahaSummaryCard(
+    viewModel: AdhkariViewModel,
+    onOpenMisbaha: () -> Unit
+) {
+    val summaryFlow = remember(viewModel) {
+        viewModel.uiState.map { s ->
+            HomeMisbahaSummary(
+                activePhrase = s.tasbihState.activePreset.phraseAr,
+                todayCount = s.tasbihState.todayCount,
+                totalAllTime = s.tasbihState.totalAllTimeCount
+            )
+        }.distinctUntilChanged()
+    }
+    val summary by summaryFlow.collectAsStateWithLifecycle(
+        initialValue = remember(viewModel) {
+            val t = viewModel.uiState.value.tasbihState
+            HomeMisbahaSummary(t.activePreset.phraseAr, t.todayCount, t.totalAllTimeCount)
+        }
+    )
+    MisbahaHomeCard(
+        activePhrase = summary.activePhrase,
+        todayCount = summary.todayCount,
+        totalAllTime = summary.totalAllTime,
+        onOpenMisbaha = onOpenMisbaha
+    )
 }
 
 private fun homeSlice(s: AdhkariUiState): AdhkariUiState = AdhkariUiState(
@@ -587,12 +656,6 @@ private fun homeSlice(s: AdhkariUiState): AdhkariUiState = AdhkariUiState(
         notificationsGranted = s.permissionHealth.notificationsGranted,
         exactAlarmsAllowed = true,
         batteryUnrestricted = true
-    ),
-    tasbihState = TasbihState(
-        presets = s.tasbihState.presets,
-        selectedPresetId = s.tasbihState.selectedPresetId,
-        todayCount = s.tasbihState.todayCount,
-        totalAllTimeCount = s.tasbihState.totalAllTimeCount
     )
 )
 
@@ -638,7 +701,7 @@ private fun readerSlice(
         isLoading = false,
         logicalDate = "",
         categoryItems = s.categoryItems,
-        categoryRemaining = s.categoryRemaining,
+        categoryRemaining = if (s.activeCategory == category) s.categoryRemaining else emptyMap(),
         settings = s.settings,
         progress = DailySessionProgress("")
     )

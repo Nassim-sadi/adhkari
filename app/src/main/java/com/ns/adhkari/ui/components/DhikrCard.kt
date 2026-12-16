@@ -1,8 +1,8 @@
 package com.ns.adhkari.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,6 +39,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
@@ -82,16 +85,6 @@ fun DhikrCard(
     val targetProgress = if (item.targetCount > 0) {
         ((item.targetCount - remaining).toFloat() / item.targetCount.toFloat()).coerceIn(0f, 1f)
     } else 1f
-
-    val animatedProgressState = if (item.targetCount > 1) {
-        animateFloatAsState(
-            targetValue = targetProgress,
-            animationSpec = tween(durationMillis = 150),
-            label = "dhikr_progress"
-        )
-    } else {
-        null
-    }
 
     val tokens = AdhkariThemeTokens.colors
     val doneAccent = tokens.success
@@ -179,27 +172,14 @@ fun DhikrCard(
                         .testTag("dhikr_counter_${item.id}"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.size(54.dp)) {
-                        val strokeWidthPx = 4.dp.toPx()
-                        val stroke = Stroke(width = strokeWidthPx, cap = StrokeCap.Round)
-                        drawArc(
-                            color = trackColor,
-                            startAngle = 0f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            style = stroke
-                        )
-                        val sweep = (animatedProgressState?.value ?: targetProgress) * 360f
-                        if (sweep > 0f) {
-                            drawArc(
-                                color = activeColor,
-                                startAngle = -90f,
-                                sweepAngle = sweep,
-                                useCenter = false,
-                                style = stroke
-                            )
-                        }
-                    }
+                    DhikrCounterRing(
+                        itemId = item.id,
+                        animateChanges = item.targetCount > 1,
+                        targetProgress = targetProgress,
+                        trackColor = trackColor,
+                        activeColor = activeColor,
+                        modifier = Modifier.size(54.dp)
+                    )
                     if (isDone) {
                         Icon(
                             imageVector = Icons.Filled.Check,
@@ -232,15 +212,24 @@ fun DhikrCard(
             )
 
             // Reference & Virtue collapsible footer
-            if (style.showReferences && (item.reference.isNotBlank() || item.virtue.isNotBlank())) {
+            val hasVirtue = item.virtue.isNotBlank()
+            if (style.showReferences && (item.reference.isNotBlank() || hasVirtue)) {
                 val footerColor = if (isDone) doneMuted else MaterialTheme.colorScheme.onSurfaceVariant
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { showVirtueExpanded = !showVirtueExpanded }
-                            .padding(vertical = 4.dp),
+                            .then(
+                                if (hasVirtue) {
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { showVirtueExpanded = !showVirtueExpanded }
+                                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                                } else {
+                                    Modifier.padding(vertical = 4.dp)
+                                }
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -261,48 +250,93 @@ fun DhikrCard(
                                 color = footerColor
                             )
                         }
-                        if (item.virtue.isNotBlank()) {
-                            IconButton(
-                                onClick = { showVirtueExpanded = !showVirtueExpanded },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (showVirtueExpanded) {
-                                        Icons.Outlined.ExpandLess
-                                    } else {
-                                        Icons.Outlined.ExpandMore
-                                    },
-                                    contentDescription = "عرض الفضل",
-                                    tint = footerColor
-                                )
-                            }
+                        if (hasVirtue) {
+                            Icon(
+                                imageVector = if (showVirtueExpanded) {
+                                    Icons.Outlined.ExpandLess
+                                } else {
+                                    Icons.Outlined.ExpandMore
+                                },
+                                contentDescription = if (showVirtueExpanded) "إخفاء الفضل" else "عرض الفضل",
+                                tint = footerColor,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
 
-                    AnimatedVisibility(
-                        visible = showVirtueExpanded && item.virtue.isNotBlank(),
-                        enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
-                        exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(150))
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isDone) {
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                    if (hasVirtue) {
+                        AnimatedVisibility(
+                            visible = showVirtueExpanded,
+                            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
+                            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(150))
                         ) {
-                            Text(
-                                text = "الفضل: ${item.virtue}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(12.dp)
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isDone) {
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "الفضل: ${item.virtue}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun DhikrCounterRing(
+    itemId: String,
+    animateChanges: Boolean,
+    targetProgress: Float,
+    trackColor: Color,
+    activeColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val progressAnim = if (animateChanges) {
+        remember(itemId) { Animatable(targetProgress) }.also { anim ->
+            LaunchedEffect(itemId, targetProgress) {
+                if (anim.targetValue != targetProgress) {
+                    anim.animateTo(targetProgress, animationSpec = tween(durationMillis = 150))
+                }
+            }
+        }
+    } else {
+        null
+    }
+
+    Box(
+        modifier = modifier.drawWithCache {
+            val stroke = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+            onDrawBehind {
+                drawArc(
+                    color = trackColor,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    style = stroke
+                )
+                val sweep = (progressAnim?.value ?: targetProgress) * 360f
+                if (sweep > 0f) {
+                    drawArc(
+                        color = activeColor,
+                        startAngle = -90f,
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        style = stroke
+                    )
+                }
+            }
+        }
+    )
 }

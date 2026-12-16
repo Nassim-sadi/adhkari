@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -62,6 +63,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -479,6 +482,7 @@ private fun PresetSelectorStrip(
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onAddCustom)
                     .testTag("tasbih_add_custom_chip")
@@ -504,6 +508,8 @@ private fun PresetSelectorStrip(
         }
     }
 }
+
+private val QuickTasbihTargets = listOf(33 to "33", 99 to "99", 100 to "100", 0 to "مفتوح ∞")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -550,9 +556,7 @@ private fun ActiveDhikrDisplayCard(
                 if (onEditCustom != null) {
                     IconButton(
                         onClick = onEditCustom,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("tasbih_edit_custom_button")
+                        modifier = Modifier.testTag("tasbih_edit_custom_button")
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Edit,
@@ -573,64 +577,73 @@ private fun ActiveDhikrDisplayCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     preset.sequenceSteps.forEachIndexed { idx, step ->
-                        val isPastStep = idx < stageInfo.stageIndex ||
-                            (idx == stageInfo.stageIndex && stageInfo.isStepComplete)
-                        val isCurrent = idx == stageInfo.stageIndex && !stageInfo.isStepComplete
+                        key(idx, step.shortLabelAr) {
+                            val isPastStep = idx < stageInfo.stageIndex ||
+                                (idx == stageInfo.stageIndex && stageInfo.isStepComplete)
+                            val isCurrent = idx == stageInfo.stageIndex && !stageInfo.isStepComplete
 
-                        val pillBg = when {
-                            isPastStep -> doneContainer
-                            isCurrent -> MaterialTheme.colorScheme.primaryContainer
-                            else -> MaterialTheme.colorScheme.surfaceVariant
-                        }
-                        val pillText = when {
-                            isPastStep -> doneAccent
-                            isCurrent -> MaterialTheme.colorScheme.onPrimaryContainer
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
+                            val pillBg = when {
+                                isPastStep -> doneContainer
+                                isCurrent -> MaterialTheme.colorScheme.primaryContainer
+                                else -> MaterialTheme.colorScheme.surfaceVariant
+                            }
+                            val pillText = when {
+                                isPastStep -> doneAccent
+                                isCurrent -> MaterialTheme.colorScheme.onPrimaryContainer
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
 
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = pillBg,
-                            border = if (isCurrent) {
-                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-                            } else null
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = pillBg,
+                                border = if (isCurrent) {
+                                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                                } else null
                             ) {
-                                if (isPastStep) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = null,
-                                        tint = doneAccent,
-                                        modifier = Modifier.size(13.dp)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (isPastStep) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = null,
+                                            tint = doneAccent,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = step.shortLabelAr,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isCurrent || isPastStep) FontWeight.Bold else FontWeight.Normal,
+                                        color = pillText
                                     )
                                 }
-                                Text(
-                                    text = step.shortLabelAr,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (isCurrent || isPastStep) FontWeight.Bold else FontWeight.Normal,
-                                    color = pillText
-                                )
                             }
                         }
                     }
                 }
             }
 
-            Text(
-                text = activePhrase,
-                fontFamily = fontChoice.toFontFamily(),
-                fontSize = if (activePhrase.length > 55) 19.sp else 23.sp,
-                lineHeight = if (activePhrase.length > 55) 33.sp else 38.sp,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurface,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("tasbih_active_phrase")
-            )
+                    .heightIn(min = 72.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = activePhrase,
+                    fontFamily = fontChoice.toFontFamily(),
+                    fontSize = if (activePhrase.length > 55) 19.sp else 23.sp,
+                    lineHeight = if (activePhrase.length > 55) 33.sp else 38.sp,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tasbih_active_phrase")
+                )
+            }
 
             if (stageInfo != null) {
                 val nextStep = stageInfo.nextStep
@@ -654,13 +667,15 @@ private fun ActiveDhikrDisplayCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    listOf(33 to "33", 99 to "99", 100 to "100", 0 to "مفتوح ∞").forEach { (value, label) ->
-                        FilterChip(
-                            selected = preset.targetCount == value,
-                            onClick = { onSetTarget(value) },
-                            label = { Text(label) },
-                            modifier = Modifier.testTag("tasbih_target_chip_$value")
-                        )
+                    QuickTasbihTargets.forEach { (value, label) ->
+                        key(value) {
+                            FilterChip(
+                                selected = preset.targetCount == value,
+                                onClick = { onSetTarget(value) },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("tasbih_target_chip_$value")
+                            )
+                        }
                     }
                 }
             }
@@ -679,8 +694,11 @@ private fun TasbihBeadRingButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val tapPulse = remember { Animatable(1f) }
+    var lastAnimatedCount by remember { mutableIntStateOf(currentCount) }
     LaunchedEffect(currentCount) {
-        if (currentCount > 0) {
+        val shouldPulse = currentCount > lastAnimatedCount
+        lastAnimatedCount = currentCount
+        if (shouldPulse) {
             tapPulse.snapTo(0f)
             tapPulse.animateTo(
                 targetValue = 1f,

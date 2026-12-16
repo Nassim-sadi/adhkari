@@ -78,6 +78,7 @@ import com.ns.adhkari.ui.AdhkariUiState
 import com.ns.adhkari.ui.components.AdhkariSectionCard
 import com.ns.adhkari.ui.theme.AdhkariThemeTokens
 import com.ns.adhkari.ui.theme.toFontFamily
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -464,7 +465,7 @@ private fun TypographySettingsSection(
             ) {
                 Text("تباعد الأسطر", style = MaterialTheme.typography.bodyLarge)
                 Text(
-                    String.format("%.2fx", draftLineHeight),
+                    String.format(Locale.US, "%.2fx", draftLineHeight),
                     fontWeight = FontWeight.Bold
                 )
             }

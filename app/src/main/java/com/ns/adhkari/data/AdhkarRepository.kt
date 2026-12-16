@@ -9,15 +9,16 @@ import com.squareup.moshi.Moshi
 
 class AdhkarRepository(private val context: Context) {
 
-    @Volatile
-    private var cachedDataset: AdhkarDataset? = null
-
     fun loadDataset(): AdhkarDataset {
         cachedDataset?.let { return it }
-        val jsonText = context.assets.open("data/adhkar.json").bufferedReader().use { it.readText() }
-        val parsed = parseDataset(jsonText)
-        cachedDataset = parsed
-        return parsed
+        return synchronized(cacheLock) {
+            cachedDataset ?: run {
+                val jsonText = context.applicationContext.assets.open("data/adhkar.json")
+                    .bufferedReader()
+                    .use { it.readText() }
+                parseDataset(jsonText).also { cachedDataset = it }
+            }
+        }
     }
 
     fun getItemsForPeriod(period: AdhkarPeriod): List<DhikrItem> {
@@ -45,10 +46,15 @@ class AdhkarRepository(private val context: Context) {
     fun getMiniAdhkar(): List<String> = loadDataset().miniAdhkar
 
     companion object {
+        private val cacheLock = Any()
+        @Volatile
+        private var cachedDataset: AdhkarDataset? = null
         private val moshi: Moshi = Moshi.Builder().build()
         private val adapter = moshi.adapter(AdhkarDataset::class.java)
 
-        fun parseDataset(jsonText: String): AdhkarDataset =
-            adapter.fromJson(jsonText) ?: AdhkarDataset(emptyList(), emptyList())
+        fun parseDataset(jsonText: String): AdhkarDataset {
+            val raw = adapter.fromJson(jsonText) ?: return AdhkarDataset(emptyList(), emptyList())
+            return raw.copy(items = raw.items.distinctBy { it.id })
+        }
     }
 }

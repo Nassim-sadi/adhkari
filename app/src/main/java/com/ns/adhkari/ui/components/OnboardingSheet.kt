@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -46,6 +47,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -59,6 +62,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
@@ -69,6 +76,23 @@ import com.ns.adhkari.ui.theme.AdhkariThemeTokens
 import com.ns.adhkari.ui.theme.doneAccentColor
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
+
+private val OnboardingWelcomeBullets = listOf(
+    "أذكار الصباح والمساء، النوم، وبعد الصلاة",
+    "إعادة ضبط يومية تلقائية الساعة 3:00 فجراً",
+    "سلسلة مداومة لطيفة ومسبحة إلكترونية متكاملة"
+)
+
+private val OnboardingReadingBullets = listOf(
+    "تبديل فوري بين القراءة العمودية وبطاقة واحدة",
+    "خطوط عربية أصيلة (أميري، نسخ، شهرزاد)",
+    "مظهر نهاري، ليلي، وأسود OLED مريح للفجر"
+)
+
+private val OnboardingReminderBullets = listOf(
+    "تأجيل سريع (غفوة) من الإشعار مباشرة",
+    "إلغاء تلقائي لتذكير اليوم عند إتمام الجلسة"
+)
 
 @Composable
 fun OnboardingOverlay(
@@ -111,11 +135,19 @@ fun OnboardingOverlay(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val currentPageProvider = remember(pagerState) { { pagerState.currentPage } }
+                    val pageOffsetProvider = remember(pagerState) { { pagerState.currentPageOffsetFraction } }
+                    val onDotClick = remember(scope, pagerState) {
+                        { idx: Int ->
+                            scope.launch { pagerState.animateScrollToPage(idx.coerceIn(0, 2)) }
+                            Unit
+                        }
+                    }
                     OnboardingDots(
                         pageCount = 3,
-                        currentPageProvider = { pagerState.currentPage },
-                        pageOffsetProvider = { pagerState.currentPageOffsetFraction },
-                        onDotClick = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } }
+                        currentPageProvider = currentPageProvider,
+                        pageOffsetProvider = pageOffsetProvider,
+                        onDotClick = onDotClick
                     )
 
                     TextButton(
@@ -135,6 +167,7 @@ fun OnboardingOverlay(
                     HorizontalPager(
                         state = pagerState,
                         beyondViewportPageCount = 1,
+                        key = { it },
                         modifier = Modifier.fillMaxSize(),
                         verticalAlignment = Alignment.Top
                     ) { page ->
@@ -155,22 +188,14 @@ fun OnboardingOverlay(
                                 icon = Icons.Outlined.AutoAwesome,
                                 title = "مرحباً بك في أذكاري",
                                 body = "رفيقك اليومي للأذكار الصحيحة بتشكيلٍ كامل، دون إنترنت ودون إعلانات.",
-                                bullets = listOf(
-                                    "أذكار الصباح والمساء، النوم، وبعد الصلاة",
-                                    "إعادة ضبط يومية تلقائية الساعة 3:00 فجراً",
-                                    "سلسلة مداومة لطيفة ومسبحة إلكترونية متكاملة"
-                                )
+                                bullets = OnboardingWelcomeBullets
                             )
 
                             1 -> OnboardingStepCard(
                                 icon = Icons.Outlined.TouchApp,
                                 title = "قراءة ومسبحة مريحة",
                                 body = "صُمم كل تفصيل للهدوء والتركيز في أي وقت من اليوم أو الليل.",
-                                bullets = listOf(
-                                    "تبديل فوري بين القراءة العمودية وبطاقة واحدة",
-                                    "خطوط عربية أصيلة (أميري، نسخ، شهرزاد)",
-                                    "مظهر نهاري، ليلي، وأسود OLED مريح للفجر"
-                                )
+                                bullets = OnboardingReadingBullets
                             )
 
                             else -> Column(
@@ -181,10 +206,7 @@ fun OnboardingOverlay(
                                     icon = Icons.Outlined.NotificationsActive,
                                     title = "تذكيرات في وقتها تماماً",
                                     body = "اسمح بالإشعارات لتصلك مواعيد أذكار الصباح والمساء وأذكار اليوم الخفيفة.",
-                                    bullets = listOf(
-                                        "تأجيل سريع (غفوة) من الإشعار مباشرة",
-                                        "إلغاء تلقائي لتذكير اليوم عند إتمام الجلسة"
-                                    )
+                                    bullets = OnboardingReminderBullets
                                 )
 
                                 if (permissionHealth.notificationsGranted) {
@@ -242,43 +264,60 @@ fun OnboardingOverlay(
                 }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    if (pagerState.currentPage > 0) {
-                        OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    pagerState.animateScrollToPage(pagerState.currentPage - 1)
-                                }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(52.dp)
-                        ) {
-                            Text("السابق")
-                        }
-                    }
-                    Button(
-                        onClick = {
-                            if (pagerState.currentPage < 2) {
-                                scope.launch {
-                                    pagerState.animateScrollToPage(pagerState.currentPage + 1)
-                                }
-                            } else {
-                                onComplete()
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1.4f)
-                            .height(52.dp)
-                            .testTag("onboarding_next_button")
-                    ) {
-                        Text(if (pagerState.currentPage < 2) "التالي" else "ابدأ وردك الآن")
-                    }
-                }
+                OnboardingBottomBar(
+                    pagerState = pagerState,
+                    onComplete = onComplete
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun OnboardingBottomBar(
+    pagerState: PagerState,
+    onComplete: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val currentPage by remember(pagerState) {
+        derivedStateOf { pagerState.currentPage }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (currentPage > 0) {
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        val prev = (pagerState.currentPage - 1).coerceAtLeast(0)
+                        pagerState.animateScrollToPage(prev)
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp)
+            ) {
+                Text("السابق")
+            }
+        }
+        Button(
+            onClick = {
+                if (pagerState.currentPage < 2) {
+                    scope.launch {
+                        val next = (pagerState.currentPage + 1).coerceAtMost(2)
+                        pagerState.animateScrollToPage(next)
+                    }
+                } else {
+                    onComplete()
+                }
+            },
+            modifier = Modifier
+                .weight(1.4f)
+                .height(52.dp)
+                .testTag("onboarding_next_button")
+        ) {
+            Text(if (currentPage < 2) "التالي" else "ابدأ وردك الآن")
         }
     }
 }
@@ -293,53 +332,61 @@ private fun OnboardingDots(
     val activeColor = MaterialTheme.colorScheme.primary
     val inactiveColor = MaterialTheme.colorScheme.surfaceVariant
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val dotSizeDp = 8.dp
-    val activeDotWidthDp = 26.dp
-    val gapDp = 6.dp
-    val totalWidthDp = activeDotWidthDp + (dotSizeDp + gapDp) * (pageCount - 1).coerceAtLeast(0)
+    val dotHeightDp = 8.dp
+    val dotSizeDp = 10.dp
+    val activeDotWidthDp = 30.dp
+    val cellWidthDp = 48.dp
+    val totalWidthDp = cellWidthDp * pageCount.coerceAtLeast(1)
 
     Box(
         modifier = Modifier
             .width(totalWidthDp)
-            .height(28.dp),
+            .height(48.dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(
             modifier = Modifier
                 .width(totalWidthDp)
-                .height(dotSizeDp)
+                .height(dotHeightDp)
         ) {
             val minW = dotSizeDp.toPx()
             val maxW = activeDotWidthDp.toPx()
-            val gap = gapDp.toPx()
+            val cellW = cellWidthDp.toPx()
             val radius = size.height / 2f
             val cur = currentPageProvider()
             val offset = pageOffsetProvider()
 
-            var cursorX = if (isRtl) size.width else 0f
             for (idx in 0 until pageCount) {
                 val pOffset = ((cur - idx) + offset).absoluteValue.coerceIn(0f, 1f)
                 val dotW = maxW + (minW - maxW) * pOffset
                 val color = lerpColor(activeColor, inactiveColor, pOffset)
-                val left = if (isRtl) cursorX - dotW else cursorX
+                val cellCenter = if (isRtl) {
+                    size.width - (idx + 0.5f) * cellW
+                } else {
+                    (idx + 0.5f) * cellW
+                }
                 drawRoundRect(
                     color = color,
-                    topLeft = Offset(left, 0f),
+                    topLeft = Offset(cellCenter - dotW / 2f, 0f),
                     size = Size(dotW, size.height),
                     cornerRadius = CornerRadius(radius, radius)
                 )
-                cursorX = if (isRtl) left - gap else left + dotW + gap
             }
         }
 
         Row(modifier = Modifier.fillMaxSize()) {
             repeat(pageCount) { idx ->
+                val interactionSource = remember(idx) { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .semantics {
+                            contentDescription = "الشريحة ${idx + 1}"
+                            role = Role.Tab
+                        }
                         .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
+                            interactionSource = interactionSource,
                             indication = null
                         ) { onDotClick(idx) }
                 )

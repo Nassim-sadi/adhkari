@@ -35,7 +35,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.WbSunny
-import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Close
@@ -48,7 +47,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -60,6 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -101,7 +100,8 @@ fun HomeScreen(
     onSnoozePickTime: (AdhkarPeriod, Int, Int) -> Unit,
     onCancelSnooze: (SnoozeEntry) -> Unit,
     onPermissionResult: () -> Unit,
-    bottomNavReserve: Dp = 0.dp
+    bottomNavReserve: Dp = 0.dp,
+    misbahaCardContent: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
     var timePickerPeriod by remember { mutableStateOf<AdhkarPeriod?>(null) }
@@ -269,12 +269,16 @@ fun HomeScreen(
                 }
 
                 item(key = "misbaha_card", contentType = "misbaha_card") {
-                    MisbahaHomeCard(
-                        activePhrase = uiState.tasbihState.activePreset.phraseAr,
-                        todayCount = uiState.tasbihState.todayCount,
-                        totalAllTime = uiState.tasbihState.totalAllTimeCount,
-                        onOpenMisbaha = onOpenMisbaha
-                    )
+                    if (misbahaCardContent != null) {
+                        misbahaCardContent()
+                    } else {
+                        MisbahaHomeCard(
+                            activePhrase = uiState.tasbihState.activePreset.phraseAr,
+                            todayCount = uiState.tasbihState.todayCount,
+                            totalAllTime = uiState.tasbihState.totalAllTimeCount,
+                            onOpenMisbaha = onOpenMisbaha
+                        )
+                    }
                 }
 
                 item(key = "categories_header", contentType = "section_header") {
@@ -358,6 +362,7 @@ private fun SessionActionCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("session_card_${period.key}")
+            .clip(MaterialTheme.shapes.large)
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
@@ -462,7 +467,9 @@ private fun SessionActionCard(
                         .height(8.dp)
                         .clip(RoundedCornerShape(50)),
                     color = if (status == SessionStatus.DONE) doneAccent else accent,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {}
                 )
 
                 // Quick Snooze Chips on incomplete cards
@@ -508,8 +515,7 @@ private fun SessionActionCard(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { onCancelSnooze(activeSnooze) },
-                                    modifier = Modifier.size(32.dp)
+                                    onClick = { onCancelSnooze(activeSnooze) }
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Close,
@@ -554,6 +560,7 @@ private fun QuickSnoozeChip(
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surfaceVariant,
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(50))
             .clickable(onClick = onClick)
     ) {
@@ -567,7 +574,7 @@ private fun QuickSnoozeChip(
 }
 
 @Composable
-private fun MisbahaHomeCard(
+internal fun MisbahaHomeCard(
     activePhrase: String,
     todayCount: Int,
     totalAllTime: Long,
@@ -579,6 +586,7 @@ private fun MisbahaHomeCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("home_misbaha_card")
+            .clip(MaterialTheme.shapes.large)
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
@@ -698,6 +706,7 @@ private fun CategoryRow(
                 modifier = Modifier
                     .weight(1f)
                     .testTag("category_card_${category.key}")
+                    .clip(MaterialTheme.shapes.large)
                     .clickable(
                         interactionSource = interactionSource,
                         indication = androidx.compose.material3.ripple(),

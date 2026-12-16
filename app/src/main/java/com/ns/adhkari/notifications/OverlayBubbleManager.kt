@@ -33,6 +33,7 @@ object OverlayBubbleManager {
     private var currentView: View? = null
     private var autoDismissRunnable: Runnable? = null
 
+    @SuppressLint("RtlHardcoded")
     fun showBubble(
         context: Context,
         text: String,
@@ -147,7 +148,7 @@ object OverlayBubbleManager {
                         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT
                 ).apply {
-                    gravity = Gravity.TOP or Gravity.END
+                    gravity = Gravity.TOP or Gravity.RIGHT
                     x = dp(12)
                     y = dp(96)
                 }
@@ -219,8 +220,11 @@ object OverlayBubbleManager {
                         isDragging = true
                     }
                     if (isDragging) {
-                        params.x = (initialX + dx).coerceAtLeast(0)
-                        params.y = (initialY + dy).coerceAtLeast(0)
+                        val metrics = context.resources.displayMetrics
+                        val maxX = (metrics.widthPixels - view.width).coerceAtLeast(0)
+                        val maxY = (metrics.heightPixels - view.height).coerceAtLeast(0)
+                        params.x = (initialX + dx).coerceIn(0, maxX)
+                        params.y = (initialY + dy).coerceIn(0, maxY)
                         runCatching { wm.updateViewLayout(view, params) }
                     }
                     true
@@ -229,6 +233,11 @@ object OverlayBubbleManager {
                     if (!isDragging) {
                         dismissImmediate(context)
                     }
+                    isDragging = false
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    isDragging = false
                     true
                 }
                 else -> false

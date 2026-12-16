@@ -53,8 +53,6 @@ import com.ns.adhkari.model.CompanionMood
 import com.ns.adhkari.model.CompanionStatus
 import com.ns.adhkari.model.SessionStatus
 import com.ns.adhkari.ui.theme.AdhkariThemeTokens
-import com.ns.adhkari.ui.theme.doneAccentColor
-import com.ns.adhkari.ui.theme.doneContainerColor
 import kotlin.math.sin
 
 @Composable
@@ -87,6 +85,7 @@ fun StreakCompanionBanner(
         modifier = modifier
             .fillMaxWidth()
             .testTag("streak_companion_banner")
+            .clip(MaterialTheme.shapes.large)
             .then(
                 if (companionStatus.canStartQuickRecovery) {
                     Modifier.clickable(onClick = onStartRecovery)
@@ -331,7 +330,7 @@ fun CompanionIllustration(
                     } else {
                         Color(0xFFFB923C)
                     }
-                    flamePath.reset()
+                    flamePath.rewind()
                     flamePath.moveTo(cx, h * (0.10f / scale) + flicker)
                     flamePath.cubicTo(
                         w * 0.88f, h * 0.42f,
@@ -346,7 +345,7 @@ fun CompanionIllustration(
                     flamePath.close()
                     drawPath(flamePath, outerColor)
 
-                    innerPath.reset()
+                    innerPath.rewind()
                     innerPath.moveTo(cx, h * 0.36f + flicker * 0.6f)
                     innerPath.cubicTo(w * 0.70f, h * 0.56f, w * 0.68f, h * 0.84f, cx, h * 0.84f)
                     innerPath.cubicTo(w * 0.32f, h * 0.84f, w * 0.30f, h * 0.56f, cx, h * 0.36f + flicker * 0.6f)
@@ -355,14 +354,14 @@ fun CompanionIllustration(
 
                     drawCircle(Color(0xFF451A03), radius = w * 0.038f, center = Offset(w * 0.40f, h * 0.62f))
                     drawCircle(Color(0xFF451A03), radius = w * 0.038f, center = Offset(w * 0.60f, h * 0.62f))
-                    auxPath.reset()
+                    auxPath.rewind()
                     auxPath.moveTo(w * 0.40f, h * 0.70f)
                     auxPath.quadraticTo(cx, h * 0.79f, w * 0.60f, h * 0.70f)
                     drawPath(auxPath, Color(0xFF451A03), style = Stroke(width = w * 0.04f, cap = StrokeCap.Round))
                 }
 
                 CompanionMood.GRACE_EMBER -> {
-                    flamePath.reset()
+                    flamePath.rewind()
                     flamePath.moveTo(cx, h * 0.32f + flicker * 0.8f)
                     flamePath.cubicTo(w * 0.74f, h * 0.54f, w * 0.72f, h * 0.86f, cx, h * 0.86f)
                     flamePath.cubicTo(w * 0.28f, h * 0.86f, w * 0.26f, h * 0.54f, cx, h * 0.32f + flicker * 0.8f)
@@ -397,7 +396,7 @@ fun CompanionIllustration(
                     if (mood == CompanionMood.TEARY_ASH) {
                         drawCircle(Color(0xFF38BDF8), radius = w * 0.032f, center = Offset(w * 0.38f, h * 0.66f))
                     }
-                    auxPath.reset()
+                    auxPath.rewind()
                     auxPath.moveTo(w * 0.41f, h * 0.74f)
                     auxPath.quadraticTo(cx, h * 0.66f, w * 0.59f, h * 0.74f)
                     drawPath(auxPath, Color(0xFF1E293B), style = Stroke(width = w * 0.04f, cap = StrokeCap.Round))
@@ -409,7 +408,7 @@ fun CompanionIllustration(
                     drawCircle(Color(0xFF0F172A), radius = w * 0.038f, center = Offset(w * 0.60f, h * 0.54f))
                     drawCircle(Color(0xFF0284C7), radius = w * 0.034f, center = Offset(w * 0.37f, h * 0.63f + flicker))
                     drawCircle(Color(0xFF0284C7), radius = w * 0.034f, center = Offset(w * 0.63f, h * 0.63f + flicker))
-                    auxPath.reset()
+                    auxPath.rewind()
                     auxPath.moveTo(w * 0.40f, h * 0.72f)
                     auxPath.quadraticTo(cx, h * 0.62f, w * 0.60f, h * 0.72f)
                     drawPath(auxPath, Color(0xFF0F172A), style = Stroke(width = w * 0.042f, cap = StrokeCap.Round))

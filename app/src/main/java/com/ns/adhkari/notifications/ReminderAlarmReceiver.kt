@@ -60,9 +60,8 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                         if (shouldFire) {
                             val miniList = AdhkarRepository(appContext).getMiniAdhkar()
                             if (miniList.isNotEmpty()) {
-                                val prevIdx = storage.nextMiniDhikrIndex(miniList.size)
-                                val randomPool = miniList.indices.filter { it != prevIdx }.ifEmpty { miniList.indices.toList() }
-                                val chosen = miniList[randomPool.random()]
+                                val nextIdx = storage.nextMiniDhikrIndex(miniList.size)
+                                val chosen = miniList[nextIdx]
                                 val settings = storage.getSettingsSnapshot()
                                 val shownOverlay = config.overlayBubbleEnabled &&
                                     OverlayBubbleManager.showBubble(appContext, chosen, settings.fontChoice)

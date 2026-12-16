@@ -1,6 +1,7 @@
 package com.ns.adhkari.ui.screens
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -27,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,6 +57,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -96,6 +99,7 @@ fun ReaderScreen(
     isRecoveryMode: Boolean,
     activeCelebration: CelebrationEvent?,
     onDismissCelebration: () -> Unit,
+    onClearCelebration: () -> Unit = {},
     onTapItem: (DhikrItem) -> Unit,
     onMarkItemDone: (DhikrItem) -> Unit,
     onMarkRemainingDone: () -> Unit,
@@ -110,6 +114,14 @@ fun ReaderScreen(
         onDispose {
             view.keepScreenOn = false
         }
+    }
+
+    BackHandler(enabled = activeCelebration != null) {
+        onDismissCelebration()
+    }
+    val currentOnClearCelebration by rememberUpdatedState(onClearCelebration)
+    DisposableEffect(Unit) {
+        onDispose { currentOnClearCelebration() }
     }
 
     val context = LocalContext.current
@@ -193,11 +205,6 @@ fun ReaderScreen(
     val progressFraction = remember(items, effectiveRemainingMap, alreadyComplete) {
         SessionTracker.progressFraction(items, effectiveRemainingMap, alreadyComplete)
     }
-    val animatedHeaderProgress by animateFloatAsState(
-        targetValue = progressFraction.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 180),
-        label = "reader_header_progress"
-    )
     val viewMode = if (isRecoveryMode) ReaderViewMode.SINGLE_CARD_SWIPE else settings.preferredViewMode
 
     val titleText = when {
@@ -334,14 +341,11 @@ fun ReaderScreen(
                     .fillMaxSize()
                     .padding(top = innerPadding.calculateTopPadding())
             ) {
-                val doneAccent = doneAccentColor()
-                LinearProgressIndicator(
-                    progress = { animatedHeaderProgress },
+                ReaderProgressBar(
+                    progressFraction = progressFraction,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(6.dp),
-                    color = if (progressFraction >= 1f) doneAccent else MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        .height(6.dp)
                 )
 
                 if (items.isEmpty()) {
@@ -369,7 +373,9 @@ fun ReaderScreen(
                         itemsIndexed(
                             items = items,
                             key = { _, item -> item.id },
-                            contentType = { _, _ -> "dhikr_card" }
+                            contentType = { _, item ->
+                                if (item.targetCount > 1) "dhikr_card_multi" else "dhikr_card_single"
+                            }
                         ) { index, item ->
                             val rem = SessionTracker.remainingFor(item, effectiveRemainingMap)
                             val onTapThisCard = remember(index, item.id, handleTap) {
@@ -432,7 +438,7 @@ fun ReaderScreen(
                                 .weight(1f),
                             pageSpacing = 12.dp
                         ) { page ->
-                            val item = items[page]
+                            val item = items.getOrNull(page) ?: return@HorizontalPager
                             val rem = SessionTracker.remainingFor(item, effectiveRemainingMap)
                             val onTapPageCard = remember(page, item.id, handleTap) {
                                 { handleTap(page, item) }
@@ -459,71 +465,30 @@ fun ReaderScreen(
 
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    scope.launch {
-                                        val prev = (pagerState.currentPage - 1).coerceAtLeast(0)
-                                        pagerState.animateScrollToPage(prev)
-                                    }
-                                },
-                                enabled = pagerState.currentPage > 0,
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Text("السابق")
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Text(
-                                    text = "${pagerState.currentPage + 1} من $totalCount",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                )
-                            }
-
-                            if (pagerState.currentPage < items.lastIndex) {
-                                Button(
-                                    onClick = {
-                                        scope.launch {
-                                            pagerState.animateScrollToPage(pagerState.currentPage + 1)
-                                        }
-                                    },
-                                    modifier = Modifier.height(48.dp)
-                                ) {
-                                    Text("التالي")
-                                }
-                            } else if (!isRecoveryMode && doneCount < totalCount) {
-                                Button(
-                                    onClick = onMarkRemainingDone,
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("mark_remaining_done_pager_button")
-                                ) {
-                                    Text("إتمام الكل")
-                                }
-                            } else {
-                                Spacer(modifier = Modifier.width(72.dp))
-                            }
-                        }
+                        ReaderPagerControls(
+                            pagerState = pagerState,
+                            totalCount = totalCount,
+                            isRecoveryMode = isRecoveryMode,
+                            doneCount = doneCount,
+                            onMarkRemainingDone = onMarkRemainingDone
+                        )
                     }
                 }
             }
         }
 
+        var displayedCelebration by remember { mutableStateOf(activeCelebration) }
+        LaunchedEffect(activeCelebration) {
+            if (activeCelebration != null) {
+                displayedCelebration = activeCelebration
+            }
+        }
         AnimatedVisibility(
             visible = activeCelebration != null,
             enter = fadeIn(animationSpec = tween(220)),
             exit = fadeOut(animationSpec = tween(180))
         ) {
-            activeCelebration?.let { celebration ->
+            displayedCelebration?.let { celebration ->
                 CelebrationOverlay(
                     event = celebration,
                     onDismiss = onDismissCelebration
@@ -553,5 +518,97 @@ fun ReaderScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun ReaderProgressBar(
+    progressFraction: Float,
+    modifier: Modifier = Modifier
+) {
+    val animatedHeaderProgress = animateFloatAsState(
+        targetValue = progressFraction.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 180),
+        label = "reader_header_progress"
+    )
+    val doneAccent = doneAccentColor()
+    LinearProgressIndicator(
+        progress = { animatedHeaderProgress.value },
+        modifier = modifier,
+        color = if (progressFraction >= 1f) doneAccent else MaterialTheme.colorScheme.primary,
+        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        gapSize = 0.dp,
+        drawStopIndicator = {}
+    )
+}
+
+@Composable
+private fun ReaderPagerControls(
+    pagerState: PagerState,
+    totalCount: Int,
+    isRecoveryMode: Boolean,
+    doneCount: Int,
+    onMarkRemainingDone: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val currentPage by remember(pagerState) {
+        derivedStateOf { pagerState.currentPage }
+    }
+    val lastIndex = (totalCount - 1).coerceAtLeast(0)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlinedButton(
+            onClick = {
+                scope.launch {
+                    val prev = (pagerState.currentPage - 1).coerceAtLeast(0)
+                    pagerState.animateScrollToPage(prev)
+                }
+            },
+            enabled = currentPage > 0,
+            modifier = Modifier.height(48.dp)
+        ) {
+            Text("السابق")
+        }
+
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceVariant
+        ) {
+            Text(
+                text = "${currentPage + 1} من $totalCount",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
+
+        if (currentPage < lastIndex) {
+            Button(
+                onClick = {
+                    scope.launch {
+                        val next = (pagerState.currentPage + 1).coerceAtMost(lastIndex)
+                        pagerState.animateScrollToPage(next)
+                    }
+                },
+                modifier = Modifier.height(48.dp)
+            ) {
+                Text("التالي")
+            }
+        } else if (!isRecoveryMode && doneCount < totalCount) {
+            Button(
+                onClick = onMarkRemainingDone,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("mark_remaining_done_pager_button")
+            ) {
+                Text("إتمام الكل")
+            }
+        } else {
+            Spacer(modifier = Modifier.width(72.dp))
+        }
     }
 }

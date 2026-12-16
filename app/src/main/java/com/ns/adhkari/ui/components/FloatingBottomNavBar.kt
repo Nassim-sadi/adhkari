@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -40,16 +39,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -96,15 +93,14 @@ enum class AdhkariTab(
 
 @Composable
 fun FloatingBottomNavBar(
-    currentPage: Int,
-    pageOffsetProvider: () -> Float = { currentPage.toFloat() },
+    currentPageProvider: () -> Int,
+    pageOffsetProvider: () -> Float = { currentPageProvider().toFloat() },
     showRemindersAlertDot: Boolean,
     onSelectTab: (AdhkariTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tabs = AdhkariTab.entries
     val tabCount = tabs.size
-    var innerWidthPx by remember { mutableIntStateOf(0) }
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     Box(
@@ -133,18 +129,16 @@ fun FloatingBottomNavBar(
                     .fillMaxWidth()
                     .height(68.dp)
                     .padding(6.dp)
-                    .onSizeChanged { innerWidthPx = it.width }
             ) {
-                // Active pill translates purely on the graphics layer with zero relayout during swipes.
+                // Active pill translates purely on the graphics layer using its own measured tab width.
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .fillMaxWidth(1f / tabCount)
                         .fillMaxHeight()
                         .graphicsLayer {
-                            val tabWidthPx = if (innerWidthPx > 0) innerWidthPx.toFloat() / tabCount else 0f
                             val clampedPage = pageOffsetProvider().coerceIn(0f, (tabCount - 1).toFloat())
-                            val shiftPx = clampedPage * tabWidthPx
+                            val shiftPx = clampedPage * size.width
                             translationX = if (isRtl) -shiftPx else shiftPx
                         }
                         .clip(RoundedCornerShape(24.dp))
@@ -156,81 +150,103 @@ fun FloatingBottomNavBar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     tabs.forEachIndexed { index, tab ->
-                        val isSelected = currentPage == index
-                        val iconScale by animateFloatAsState(
-                            targetValue = if (isSelected) 1.08f else 1f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessMedium
-                            ),
-                            label = "nav_icon_scale_${tab.key}"
+                        NavTabItem(
+                            tab = tab,
+                            index = index,
+                            currentPageProvider = currentPageProvider,
+                            showAlertDot = tab == AdhkariTab.REMINDERS && showRemindersAlertDot,
+                            onSelectTab = onSelectTab,
+                            modifier = Modifier.weight(1f)
                         )
-                        val contentColor by animateColorAsState(
-                            targetValue = if (isSelected) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            animationSpec = tween(durationMillis = 180),
-                            label = "nav_content_color_${tab.key}"
-                        )
-                        val interactionSource = remember { MutableInteractionSource() }
-
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(24.dp))
-                                .semantics { selected = isSelected }
-                                .clickable(
-                                    interactionSource = interactionSource,
-                                    indication = ripple(bounded = true),
-                                    role = Role.Tab,
-                                    onClick = { onSelectTab(tab) }
-                                )
-                                .testTag("nav_tab_${tab.key}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.TopEnd) {
-                                    Icon(
-                                        imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.labelAr,
-                                        tint = contentColor,
-                                        modifier = Modifier
-                                            .size(22.dp)
-                                            .graphicsLayer {
-                                                scaleX = iconScale
-                                                scaleY = iconScale
-                                            }
-                                    )
-                                    if (tab == AdhkariTab.REMINDERS && showRemindersAlertDot) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(7.dp)
-                                                .clip(CircleShape)
-                                                .background(AdhkariThemeTokens.colors.warning)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = tab.labelAr,
-                                    color = contentColor,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun NavTabItem(
+    tab: AdhkariTab,
+    index: Int,
+    currentPageProvider: () -> Int,
+    showAlertDot: Boolean,
+    onSelectTab: (AdhkariTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isSelected by remember(index, currentPageProvider) {
+        derivedStateOf { currentPageProvider() == index }
+    }
+    val iconScaleState = animateFloatAsState(
+        targetValue = if (isSelected) 1.08f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "nav_icon_scale_${tab.key}"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "nav_content_color_${tab.key}"
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+    val onClickTab = remember(tab, onSelectTab) { { onSelectTab(tab) } }
+
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(24.dp))
+            .semantics { selected = isSelected }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true),
+                role = Role.Tab,
+                onClick = onClickTab
+            )
+            .testTag("nav_tab_${tab.key}"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Box(contentAlignment = Alignment.TopEnd) {
+                Icon(
+                    imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                    contentDescription = tab.labelAr,
+                    tint = contentColor,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .graphicsLayer {
+                            val scale = iconScaleState.value
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                )
+                if (showAlertDot) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(AdhkariThemeTokens.colors.warning)
+                    )
+                }
+            }
+            Text(
+                text = tab.labelAr,
+                color = contentColor,
+                fontSize = 11.sp,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

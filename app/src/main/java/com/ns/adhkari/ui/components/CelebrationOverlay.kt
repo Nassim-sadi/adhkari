@@ -7,6 +7,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocalFireDepartment
@@ -45,6 +46,21 @@ import com.ns.adhkari.ui.theme.AdhkariThemeTokens
 import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
+
+private data class BurstParticleVector(
+    val cos: Float,
+    val sin: Float,
+    val distFactor: Float
+)
+
+private val BurstParticleVectors: List<BurstParticleVector> = List(24) { i ->
+    val angle = (i * (360f / 24f)) * (Math.PI / 180.0)
+    BurstParticleVector(
+        cos = cos(angle).toFloat(),
+        sin = sin(angle).toFloat(),
+        distFactor = 0.65f + (i % 3) * 0.15f
+    )
+}
 
 @Composable
 fun CelebrationOverlay(
@@ -76,29 +92,37 @@ fun CelebrationOverlay(
         listOf(tokens.companionGold, tokens.morning, tokens.success, primaryColor)
     }
 
+    val backdropInteraction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.65f))
+            .clickable(
+                interactionSource = backdropInteraction,
+                indication = null,
+                onClick = {}
+            )
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
         // Spark/fire burst particles behind card
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f)
             val progress = burstProgress.value
-            val count = 24
-            for (i in 0 until count) {
-                val angle = (i * (360f / count)) * (Math.PI / 180.0)
-                val maxDist = size.minDimension * 0.45f
-                val dist = maxDist * progress * (0.65f + (i % 3) * 0.15f)
-                val x = center.x + (cos(angle) * dist).toFloat()
-                val y = center.y + (sin(angle) * dist).toFloat()
-                val alpha = (1f - progress).coerceIn(0f, 1f)
+            val alpha = (1f - progress).coerceIn(0f, 1f)
+            if (alpha <= 0f) return@Canvas
+            val centerX = size.width / 2f
+            val centerY = size.height / 2f
+            val maxDist = size.minDimension * 0.45f * progress
+            val radius = (12f - 6f * progress).coerceAtLeast(3f)
+            val colorCount = burstColors.size
+            for (i in BurstParticleVectors.indices) {
+                val vec = BurstParticleVectors[i]
+                val dist = maxDist * vec.distFactor
                 drawCircle(
-                    color = burstColors[i % burstColors.size].copy(alpha = alpha),
-                    radius = (12f - 6f * progress).coerceAtLeast(3f),
-                    center = Offset(x, y)
+                    color = burstColors[i % colorCount],
+                    alpha = alpha,
+                    radius = radius,
+                    center = Offset(centerX + vec.cos * dist, centerY + vec.sin * dist)
                 )
             }
         }

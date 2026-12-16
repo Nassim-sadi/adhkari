@@ -27,6 +27,7 @@ import com.ns.adhkari.model.ThemeChoice
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -68,6 +69,14 @@ class LocalStorageService(private val context: Context) {
         val TASBIH_JSON = stringPreferencesKey("tasbih_json")
     }
 
+    data class PersistedSnapshot(
+        val settings: AppSettings,
+        val streak: StreakState,
+        val progress: DailySessionProgress,
+        val reminders: ReminderConfig,
+        val tasbih: TasbihState
+    )
+
     private data class RawProgressSlice(
         val logicalDate: String?,
         val morningJson: String?,
@@ -78,62 +87,135 @@ class LocalStorageService(private val context: Context) {
         val eveningStreak: Boolean
     )
 
-    val settingsFlow: Flow<AppSettings> = context.adhkariDataStore.data.map { prefs ->
-        AppSettings(
-            fontChoice = ArabicFontChoice.fromId(prefs[Keys.FONT_CHOICE]),
-            fontSizeSp = prefs[Keys.FONT_SIZE_SP] ?: 22f,
-            lineHeightMultiplier = prefs[Keys.LINE_HEIGHT_MULT] ?: 1.75f,
-            showTashkeel = prefs[Keys.SHOW_TASHKEEL] ?: true,
-            showReferences = prefs[Keys.SHOW_REFERENCES] ?: true,
-            tapAnywhereToCount = prefs[Keys.TAP_ANYWHERE] ?: true,
-            autoAdvanceOnComplete = prefs[Keys.AUTO_ADVANCE] ?: true,
-            hapticOnTap = prefs[Keys.HAPTIC_ON_TAP] ?: true,
-            completionChime = prefs[Keys.COMPLETION_CHIME] ?: true,
-            streakRule = StreakRule.fromId(prefs[Keys.STREAK_RULE]),
-            themeChoice = ThemeChoice.fromId(prefs[Keys.THEME_CHOICE]),
-            preferredViewMode = ReaderViewMode.fromId(prefs[Keys.PREFERRED_VIEW_MODE]),
-            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false
-        )
-    }.distinctUntilChanged()
+    private fun readSettings(prefs: Preferences): AppSettings = AppSettings(
+        fontChoice = ArabicFontChoice.fromId(prefs[Keys.FONT_CHOICE]),
+        fontSizeSp = prefs[Keys.FONT_SIZE_SP] ?: 22f,
+        lineHeightMultiplier = prefs[Keys.LINE_HEIGHT_MULT] ?: 1.75f,
+        showTashkeel = prefs[Keys.SHOW_TASHKEEL] ?: true,
+        showReferences = prefs[Keys.SHOW_REFERENCES] ?: true,
+        tapAnywhereToCount = prefs[Keys.TAP_ANYWHERE] ?: true,
+        autoAdvanceOnComplete = prefs[Keys.AUTO_ADVANCE] ?: true,
+        hapticOnTap = prefs[Keys.HAPTIC_ON_TAP] ?: true,
+        completionChime = prefs[Keys.COMPLETION_CHIME] ?: true,
+        streakRule = StreakRule.fromId(prefs[Keys.STREAK_RULE]),
+        themeChoice = ThemeChoice.fromId(prefs[Keys.THEME_CHOICE]),
+        preferredViewMode = ReaderViewMode.fromId(prefs[Keys.PREFERRED_VIEW_MODE]),
+        onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false
+    )
 
-    val streakFlow: Flow<StreakState> = context.adhkariDataStore.data.map { prefs ->
-        StreakState(
-            currentStreak = prefs[Keys.STREAK_CURRENT] ?: 0,
-            bestStreak = prefs[Keys.STREAK_BEST] ?: 0,
-            lastActiveLogicalDate = prefs[Keys.STREAK_LAST_ACTIVE],
-            lastDoubleLogicalDate = prefs[Keys.STREAK_LAST_DOUBLE]
-        )
-    }.distinctUntilChanged()
+    private fun readStreak(prefs: Preferences): StreakState = StreakState(
+        currentStreak = prefs[Keys.STREAK_CURRENT] ?: 0,
+        bestStreak = prefs[Keys.STREAK_BEST] ?: 0,
+        lastActiveLogicalDate = prefs[Keys.STREAK_LAST_ACTIVE],
+        lastDoubleLogicalDate = prefs[Keys.STREAK_LAST_DOUBLE]
+    )
 
-    val progressFlow: Flow<DailySessionProgress> = context.adhkariDataStore.data
-        .map { prefs ->
-            RawProgressSlice(
-                logicalDate = prefs[Keys.PROGRESS_LOGICAL_DATE],
-                morningJson = prefs[Keys.PROGRESS_MORNING_MAP],
-                eveningJson = prefs[Keys.PROGRESS_EVENING_MAP],
-                morningDone = prefs[Keys.PROGRESS_MORNING_DONE] ?: false,
-                eveningDone = prefs[Keys.PROGRESS_EVENING_DONE] ?: false,
-                morningStreak = prefs[Keys.PROGRESS_MORNING_STREAK] ?: false,
-                eveningStreak = prefs[Keys.PROGRESS_EVENING_STREAK] ?: false
+    private fun readRawProgress(prefs: Preferences): RawProgressSlice = RawProgressSlice(
+        logicalDate = prefs[Keys.PROGRESS_LOGICAL_DATE],
+        morningJson = prefs[Keys.PROGRESS_MORNING_MAP],
+        eveningJson = prefs[Keys.PROGRESS_EVENING_MAP],
+        morningDone = prefs[Keys.PROGRESS_MORNING_DONE] ?: false,
+        eveningDone = prefs[Keys.PROGRESS_EVENING_DONE] ?: false,
+        morningStreak = prefs[Keys.PROGRESS_MORNING_STREAK] ?: false,
+        eveningStreak = prefs[Keys.PROGRESS_EVENING_STREAK] ?: false
+    )
+
+    private fun decodeProgressSlice(slice: RawProgressSlice, today: String): DailySessionProgress =
+        if (slice.logicalDate != today) {
+            DailySessionProgress(logicalDate = today)
+        } else {
+            DailySessionProgress(
+                logicalDate = today,
+                morningRemaining = decodeIntMap(slice.morningJson),
+                eveningRemaining = decodeIntMap(slice.eveningJson),
+                morningCompleted = slice.morningDone,
+                eveningCompleted = slice.eveningDone,
+                morningCountedForStreak = slice.morningStreak,
+                eveningCountedForStreak = slice.eveningStreak
             )
         }
-        .distinctUntilChanged()
-        .map { slice ->
+
+    /**
+     * Single DataStore subscription that only re-parses JSON strings whose raw value changed,
+     * avoiding 5 separate collectors and redundant JSON decoding on every write.
+     */
+    val allDataFlow: Flow<PersistedSnapshot> = flow {
+        var lastRawProgress: RawProgressSlice? = null
+        var lastProgressDate: String? = null
+        var cachedProgress: DailySessionProgress? = null
+
+        var hasReminders = false
+        var lastRemindersRaw: String? = null
+        var cachedReminders = ReminderConfig()
+
+        var hasTasbih = false
+        var lastTasbihRaw: String? = null
+        var lastTasbihDate: String? = null
+        var cachedTasbih = TasbihState()
+
+        context.adhkariDataStore.data.collect { prefs ->
             val today = DailyResetCalculator.logicalDateFor()
-            if (slice.logicalDate != today) {
-                DailySessionProgress(logicalDate = today)
+            val settings = readSettings(prefs)
+            val streak = readStreak(prefs)
+
+            val rawProgress = readRawProgress(prefs)
+            val progress = if (cachedProgress != null && rawProgress == lastRawProgress && lastProgressDate == today) {
+                cachedProgress!!
             } else {
-                DailySessionProgress(
-                    logicalDate = today,
-                    morningRemaining = decodeIntMap(slice.morningJson),
-                    eveningRemaining = decodeIntMap(slice.eveningJson),
-                    morningCompleted = slice.morningDone,
-                    eveningCompleted = slice.eveningDone,
-                    morningCountedForStreak = slice.morningStreak,
-                    eveningCountedForStreak = slice.eveningStreak
-                )
+                decodeProgressSlice(rawProgress, today).also {
+                    lastRawProgress = rawProgress
+                    lastProgressDate = today
+                    cachedProgress = it
+                }
             }
+
+            val remindersRaw = prefs[Keys.REMINDERS_JSON]
+            val reminders = if (hasReminders && remindersRaw == lastRemindersRaw) {
+                cachedReminders
+            } else {
+                decodeReminderConfig(remindersRaw).also {
+                    hasReminders = true
+                    lastRemindersRaw = remindersRaw
+                    cachedReminders = it
+                }
+            }
+
+            val tasbihRaw = prefs[Keys.TASBIH_JSON]
+            val tasbih = if (hasTasbih && tasbihRaw == lastTasbihRaw && lastTasbihDate == today) {
+                cachedTasbih
+            } else {
+                decodeTasbihState(tasbihRaw).also {
+                    hasTasbih = true
+                    lastTasbihRaw = tasbihRaw
+                    lastTasbihDate = today
+                    cachedTasbih = it
+                }
+            }
+
+            emit(
+                PersistedSnapshot(
+                    settings = settings,
+                    streak = streak,
+                    progress = progress,
+                    reminders = reminders,
+                    tasbih = tasbih
+                )
+            )
         }
+    }.distinctUntilChanged()
+
+    val settingsFlow: Flow<AppSettings> = context.adhkariDataStore.data
+        .map { readSettings(it) }
+        .distinctUntilChanged()
+
+    val streakFlow: Flow<StreakState> = context.adhkariDataStore.data
+        .map { readStreak(it) }
+        .distinctUntilChanged()
+
+    val progressFlow: Flow<DailySessionProgress> = context.adhkariDataStore.data
+        .map { readRawProgress(it) }
+        .distinctUntilChanged()
+        .map { slice -> decodeProgressSlice(slice, DailyResetCalculator.logicalDateFor()) }
         .distinctUntilChanged()
 
     val reminderConfigFlow: Flow<ReminderConfig> = context.adhkariDataStore.data
@@ -231,10 +313,11 @@ class LocalStorageService(private val context: Context) {
     }
 
     suspend fun exportBackupJson(): String {
-        val settings = getSettingsSnapshot()
-        val streak = getStreakSnapshot()
-        val reminders = getReminderConfigSnapshot()
-        val tasbih = getTasbihSnapshot()
+        val snapshot = allDataFlow.first()
+        val settings = snapshot.settings
+        val streak = snapshot.streak
+        val reminders = snapshot.reminders
+        val tasbih = snapshot.tasbih
 
         val root = JSONObject()
         root.put("backupVersion", 1)
@@ -401,7 +484,7 @@ class LocalStorageService(private val context: Context) {
                 hourlyStartHour = root.optInt("hourlyStartHour", 8).coerceIn(0, 23),
                 hourlyEndHour = root.optInt("hourlyEndHour", 22).coerceIn(1, 24),
                 overlayBubbleEnabled = root.optBoolean("overlayBubbleEnabled", false),
-                activeSnoozes = snoozes
+                activeSnoozes = snoozes.distinctBy { it.id }
             )
         }.getOrDefault(ReminderConfig())
     }
@@ -434,7 +517,7 @@ class LocalStorageService(private val context: Context) {
                     )
                 )
             }
-        }
+        }.distinctBy { it.id }
     }
 
     private fun encodeTasbihState(state: TasbihState): String {
@@ -525,10 +608,11 @@ class LocalStorageService(private val context: Context) {
             } else {
                 TasbihState.defaultPresets()
             }.let { list ->
-                if (list.any { it.id == TasbihState.POST_PRAYER_SEQUENCE_ID }) {
-                    list
+                val unique = list.distinctBy { it.id }
+                if (unique.any { it.id == TasbihState.POST_PRAYER_SEQUENCE_ID }) {
+                    unique
                 } else {
-                    listOf(TasbihState.postPrayerPreset()) + list
+                    listOf(TasbihState.postPrayerPreset()) + unique
                 }
             }
 
