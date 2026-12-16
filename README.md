@@ -42,3 +42,7 @@ For a real Play/production release (`assembleRelease`), configure the release ke
 ## GitHub Release
 
 Pushing a tag like `v0.9` triggers `.github/workflows/build-and-release.yml`, which builds `assembleBenchmark` and uploads the APK to the GitHub Release.
+
+## License
+
+This project is fully open source under the [MIT License](LICENSE). You are free to use, modify, and distribute it, including for commercial purposes, as long as the license notice is kept.
