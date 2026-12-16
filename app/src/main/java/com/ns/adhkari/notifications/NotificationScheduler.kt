@@ -36,6 +36,7 @@ object AdhkariNotifications {
     const val KIND_MINI = "mini"
     const val KIND_HOURLY_RANDOM = "hourly_random"
     const val KIND_SNOOZE = "snooze"
+    const val KIND_OVERLAY_DRAIN = "overlay_drain"
 
     const val NOTIF_ID_MORNING = 501
     const val NOTIF_ID_EVENING = 502

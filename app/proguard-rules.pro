@@ -16,3 +16,6 @@
 # Keep BroadcastReceivers referenced in AndroidManifest.xml
 -keep class com.ns.adhkari.notifications.** { *; }
 -keep class com.ns.adhkari.widget.** { *; }
+
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class * extends androidx.work.InputMerger { <init>(); }

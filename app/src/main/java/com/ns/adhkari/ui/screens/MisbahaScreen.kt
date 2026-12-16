@@ -114,13 +114,14 @@ fun MisbahaScreen(
     onToggleHaptic: (Boolean) -> Unit,
     onBack: () -> Unit,
     showBackButton: Boolean = true,
-    bottomNavReserve: Dp = 0.dp
+    bottomNavReserve: Dp = 0.dp,
+    keepScreenOn: Boolean = true
 ) {
-    // Keep screen awake during Tasbih
+    // Keep screen awake only while Tasbih is the active/visible page
     val view = LocalView.current
-    DisposableEffect(Unit) {
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = false }
+    DisposableEffect(keepScreenOn) {
+        view.keepScreenOn = keepScreenOn
+        onDispose { if (keepScreenOn) view.keepScreenOn = false }
     }
 
     val haptic = LocalHapticFeedback.current

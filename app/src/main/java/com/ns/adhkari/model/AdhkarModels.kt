@@ -124,6 +124,14 @@ data class ReminderSlot(
 )
 
 @Immutable
+data class QueuedOverlayPopup(
+    val id: String,
+    val text: String,
+    val kind: String,
+    val createdAtEpochMillis: Long
+)
+
+@Immutable
 data class SnoozeEntry(
     val id: String,
     val period: AdhkarPeriod,

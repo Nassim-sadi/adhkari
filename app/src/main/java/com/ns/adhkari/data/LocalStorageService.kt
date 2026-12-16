@@ -67,6 +67,14 @@ class LocalStorageService(private val context: Context) {
         val REMINDERS_JSON = stringPreferencesKey("reminders_json")
         val MINI_ROTATION_INDEX = intPreferencesKey("mini_rotation_index")
         val TASBIH_JSON = stringPreferencesKey("tasbih_json")
+        val OVERLAY_QUEUE_JSON = stringPreferencesKey("overlay_queue_json")
+        val OVERLAY_DRAIN_AT = stringPreferencesKey("overlay_drain_at_millis")
+    }
+
+    companion object {
+        private const val MAX_OVERLAY_QUEUE = 20
+        private const val OVERLAY_QUEUE_MAX_AGE_MS = 12L * 60 * 60 * 1000
+        const val OVERLAY_DRAIN_DELAY_MS = 3L * 60 * 1000
     }
 
     data class PersistedSnapshot(
@@ -310,6 +318,106 @@ class LocalStorageService(private val context: Context) {
             prefs[Keys.MINI_ROTATION_INDEX] = (current + 1) % listSize
         }
         return chosen
+    }
+
+    // ── Overlay popup queue (locked-screen deferral) ───────────────────────────
+
+    suspend fun enqueueOverlayPopup(popup: com.ns.adhkari.model.QueuedOverlayPopup) {
+        context.adhkariDataStore.edit { prefs ->
+            val queue = decodeOverlayQueue(prefs[Keys.OVERLAY_QUEUE_JSON]).toMutableList()
+            queue.add(popup)
+            val now = System.currentTimeMillis()
+            val trimmed = queue
+                .filter { now - it.createdAtEpochMillis <= OVERLAY_QUEUE_MAX_AGE_MS }
+                .takeLast(MAX_OVERLAY_QUEUE)
+            prefs[Keys.OVERLAY_QUEUE_JSON] = encodeOverlayQueue(trimmed)
+        }
+    }
+
+    suspend fun enqueueOverlayPopupFront(popup: com.ns.adhkari.model.QueuedOverlayPopup) {
+        context.adhkariDataStore.edit { prefs ->
+            val queue = decodeOverlayQueue(prefs[Keys.OVERLAY_QUEUE_JSON]).toMutableList()
+            queue.add(0, popup)
+            val now = System.currentTimeMillis()
+            val trimmed = queue
+                .filter { now - it.createdAtEpochMillis <= OVERLAY_QUEUE_MAX_AGE_MS }
+                .takeLast(MAX_OVERLAY_QUEUE)
+            prefs[Keys.OVERLAY_QUEUE_JSON] = encodeOverlayQueue(trimmed)
+        }
+    }
+
+    suspend fun peekOverlayQueue(): List<com.ns.adhkari.model.QueuedOverlayPopup> {
+        val prefs = context.adhkariDataStore.data.first()
+        val now = System.currentTimeMillis()
+        val cleaned = decodeOverlayQueue(prefs[Keys.OVERLAY_QUEUE_JSON])
+            .filter { now - it.createdAtEpochMillis <= OVERLAY_QUEUE_MAX_AGE_MS }
+            .takeLast(MAX_OVERLAY_QUEUE)
+        val raw = prefs[Keys.OVERLAY_QUEUE_JSON]
+        val encoded = encodeOverlayQueue(cleaned)
+        if (raw != encoded) {
+            context.adhkariDataStore.edit { it[Keys.OVERLAY_QUEUE_JSON] = encoded }
+        }
+        return cleaned
+    }
+
+    suspend fun popNextOverlayPopup(): com.ns.adhkari.model.QueuedOverlayPopup? {
+        var next: com.ns.adhkari.model.QueuedOverlayPopup? = null
+        context.adhkariDataStore.edit { prefs ->
+            val now = System.currentTimeMillis()
+            val queue = decodeOverlayQueue(prefs[Keys.OVERLAY_QUEUE_JSON])
+                .filter { now - it.createdAtEpochMillis <= OVERLAY_QUEUE_MAX_AGE_MS }
+                .takeLast(MAX_OVERLAY_QUEUE)
+                .toMutableList()
+            next = if (queue.isEmpty()) null else queue.removeAt(0)
+            prefs[Keys.OVERLAY_QUEUE_JSON] = encodeOverlayQueue(queue)
+        }
+        return next
+    }
+
+    suspend fun getOverlayDrainAtMillis(): Long {
+        val prefs = context.adhkariDataStore.data.first()
+        return prefs[Keys.OVERLAY_DRAIN_AT]?.toLongOrNull() ?: 0L
+    }
+
+    suspend fun setOverlayDrainAtMillis(value: Long) {
+        context.adhkariDataStore.edit { prefs ->
+            if (value <= 0L) prefs.remove(Keys.OVERLAY_DRAIN_AT) else prefs[Keys.OVERLAY_DRAIN_AT] = value.toString()
+        }
+    }
+
+    private fun encodeOverlayQueue(items: List<com.ns.adhkari.model.QueuedOverlayPopup>): String {
+        val arr = JSONArray()
+        items.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("text", item.text)
+                    put("kind", item.kind)
+                    put("createdAtEpochMillis", item.createdAtEpochMillis)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeOverlayQueue(json: String?): List<com.ns.adhkari.model.QueuedOverlayPopup> {
+        if (json.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    add(
+                        com.ns.adhkari.model.QueuedOverlayPopup(
+                            id = obj.optString("id"),
+                            text = obj.optString("text"),
+                            kind = obj.optString("kind"),
+                            createdAtEpochMillis = obj.optLong("createdAtEpochMillis", 0L)
+                        )
+                    )
+                }
+            }.filter { it.id.isNotBlank() && it.text.isNotBlank() }
+        }.getOrDefault(emptyList())
     }
 
     suspend fun exportBackupJson(): String {

@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -56,6 +57,7 @@ import com.ns.adhkari.model.DailySessionProgress
 import com.ns.adhkari.model.ReminderConfig
 import com.ns.adhkari.model.ThemeChoice
 import com.ns.adhkari.notifications.AdhkariNotifications
+import com.ns.adhkari.notifications.OverlayPopupQueueManager
 import com.ns.adhkari.notifications.PermissionHealthState
 import com.ns.adhkari.ui.AdhkariUiState
 import com.ns.adhkari.ui.AdhkariViewModel
@@ -135,6 +137,13 @@ class MainActivity : ComponentActivity() {
         val periodKey = intent.getStringExtra(AdhkariNotifications.EXTRA_PERIOD)
         if (periodKey != null) {
             pendingLaunchPeriodKey = periodKey
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch {
+            runCatching { OverlayPopupQueueManager.drainIfReady(applicationContext, forceShowNext = true) }
         }
     }
 }
@@ -390,6 +399,9 @@ private fun MainContent(
                                 val misbahaState by misbahaStateFlow.collectAsStateWithLifecycle(
                                     initialValue = remember(viewModel) { misbahaSlice(viewModel.uiState.value) }
                                 )
+                                val isMisbahaActive by remember(pagerState) {
+                                    derivedStateOf { pagerState.settledPage == AdhkariTab.MISBAHA.ordinal }
+                                }
                                 MisbahaScreen(
                                     uiState = misbahaState,
                                     onTapTasbih = viewModel::tapTasbih,
@@ -404,7 +416,8 @@ private fun MainContent(
                                     onToggleHaptic = viewModel::setTasbihHapticEnabled,
                                     onBack = goHome,
                                     showBackButton = false,
-                                    bottomNavReserve = bottomNavReserve
+                                    bottomNavReserve = bottomNavReserve,
+                                    keepScreenOn = isMisbahaActive
                                 )
                             }
 

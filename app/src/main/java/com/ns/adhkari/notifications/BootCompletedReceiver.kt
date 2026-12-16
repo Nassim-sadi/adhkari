@@ -29,6 +29,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 val config = storage.getReminderConfigSnapshot()
                 val progress = storage.getProgressSnapshot()
                 NotificationScheduler.syncAllAlarms(appContext, config, progress)
+                OverlayPopupQueueManager.drainIfReady(appContext, forceShowNext = true)
             } finally {
                 pendingResult.finish()
             }
