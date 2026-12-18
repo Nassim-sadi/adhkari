@@ -34,7 +34,7 @@ jobs:
 
       # Builds a fast non-debuggable, R8-minified APK signed with the debug keystore.
       - name: Build APK
-        run: ./gradlew assembleBenchmark
+        run: ./gradlew assembleBenchmark -PappVersionCode=${{ github.run_number }} -PappVersionName="${GITHUB_REF_NAME#v}"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

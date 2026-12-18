@@ -3,11 +3,14 @@ package com.ns.adhkari.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import com.ns.adhkari.data.AdhkarRepository
 import com.ns.adhkari.data.LocalStorageService
 import com.ns.adhkari.logic.DailyResetCalculator
 import com.ns.adhkari.model.AdhkarPeriod
 import com.ns.adhkari.model.QueuedOverlayPopup
+import com.ns.adhkari.widget.AdhkariWidget
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -40,6 +43,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                         }
                         // Reschedule all daily slots for the next occurrence
                         NotificationScheduler.syncAllAlarms(appContext, config, progress)
+                        AdhkariWidget.refreshIfLogicalDayChanged(appContext, todayLogical)
                     }
                     AdhkariNotifications.KIND_SNOOZE -> {
                         val period = AdhkarPeriod.fromKey(periodKey)
@@ -49,8 +53,10 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                         if (!(config.smartSameDayAutoCancel && alreadyDoneToday)) {
                             AdhkariNotifications.showSessionNotification(appContext, period)
                         }
-                        val remainingSnoozes = config.activeSnoozes.filterNot { it.id == slotId }
-                        storage.saveReminderConfig(config.copy(activeSnoozes = remainingSnoozes))
+                        storage.updateReminderConfig { current ->
+                            current.copy(activeSnoozes = current.activeSnoozes.filterNot { it.id == slotId })
+                        }
+                        AdhkariWidget.refreshIfLogicalDayChanged(appContext, todayLogical)
                     }
                     AdhkariNotifications.KIND_MINI,
                     AdhkariNotifications.KIND_HOURLY_RANDOM -> {
@@ -64,54 +70,40 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                             if (miniList.isNotEmpty()) {
                                 val nextIdx = storage.nextMiniDhikrIndex(miniList.size)
                                 val chosen = miniList[nextIdx]
-                                val settings = storage.getSettingsSnapshot()
-                                if (config.overlayBubbleEnabled && PermissionHealthHelper.canDrawOverlays(appContext)) {
-                                    val popup = QueuedOverlayPopup(
-                                        id = UUID.randomUUID().toString(),
-                                        text = chosen,
-                                        kind = kind,
-                                        createdAtEpochMillis = System.currentTimeMillis()
-                                    )
-                                    val now = System.currentTimeMillis()
-                                    val drainAt = storage.getOverlayDrainAtMillis()
-                                    val hasQueued = storage.peekOverlayQueue().isNotEmpty()
-                                    val locked = OverlayPopupQueueManager.isDeviceLockedOrNotInteractive(appContext)
-                                    val canShowNow = !locked && (!hasQueued || drainAt <= 0L) && drainAt <= now
-                                    if (canShowNow) {
-                                        val shown = OverlayBubbleManager.showBubble(appContext, chosen, settings.fontChoice)
-                                        if (shown) {
-                                            val nextDrain = System.currentTimeMillis() + LocalStorageService.OVERLAY_DRAIN_DELAY_MS
-                                            storage.setOverlayDrainAtMillis(nextDrain)
-                                            if (storage.peekOverlayQueue().isNotEmpty()) {
-                                                OverlayPopupQueueManager.scheduleDrainAlarm(appContext, nextDrain)
-                                            }
-                                        } else {
-                                            storage.enqueueOverlayPopup(popup)
-                                        }
-                                    } else {
-                                        storage.enqueueOverlayPopup(popup)
-                                        if (!locked) {
-                                            // Device unlocked but we're spacing/queue exists: schedule drain if needed.
-                                            val target = if (drainAt > now) drainAt else now
-                                            storage.setOverlayDrainAtMillis(target)
-                                            OverlayPopupQueueManager.scheduleDrainAlarm(appContext, target)
-                                        }
-                                        // If locked, UnlockReceiver/MainActivity will drain immediately on unlock.
-                                    }
-                                } else {
+                                val popup = QueuedOverlayPopup(
+                                    id = UUID.randomUUID().toString(),
+                                    text = chosen,
+                                    kind = kind,
+                                    createdAtEpochMillis = System.currentTimeMillis()
+                                )
+                                val handledAsOverlay = OverlayPopupQueueManager.handleIncomingPopup(appContext, popup)
+                                if (!handledAsOverlay) {
                                     AdhkariNotifications.showMiniDhikrNotification(appContext, chosen)
                                 }
                             }
                         }
-                        NotificationScheduler.syncAllAlarms(appContext, config, progress)
+                        NotificationScheduler.syncAllAlarms(
+                            context = appContext,
+                            config = config,
+                            progress = progress,
+                            forceRescheduleHourly = kind == AdhkariNotifications.KIND_HOURLY_RANDOM
+                        )
+                        AdhkariWidget.refreshIfLogicalDayChanged(appContext, todayLogical)
                     }
                     AdhkariNotifications.KIND_OVERLAY_DRAIN -> {
-                        OverlayPopupQueueManager.drainIfReady(appContext, forceShowNext = false)
+                        OverlayPopupQueueManager.drainIfReady(appContext)
                     }
                 }
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                Log.e(TAG, "Failed handling reminder alarm kind=$kind", e)
             } finally {
                 pendingResult.finish()
             }
         }
+    }
+
+    private companion object {
+        const val TAG = "ReminderAlarmReceiver"
     }
 }

@@ -165,13 +165,17 @@ object AdhkariNotifications {
 
 object NotificationScheduler {
 
-    private const val MAX_SLOTS_PER_GROUP = 20
+    internal const val MAX_SLOTS_PER_GROUP = 20
     private const val REQ_CODE_HOURLY_RANDOM = 3500
+    private const val PREFS_ALARM_STATE = "adhkari_alarm_state"
+    private const val KEY_HOURLY_TRIGGER_AT = "hourly_trigger_at"
+    private const val KEY_HOURLY_SIGNATURE = "hourly_signature"
 
     fun syncAllAlarms(
         context: Context,
         config: ReminderConfig,
-        progress: DailySessionProgress
+        progress: DailySessionProgress,
+        forceRescheduleHourly: Boolean = false
     ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val todayLogical = DailyResetCalculator.logicalDateFor()
@@ -243,12 +247,33 @@ object NotificationScheduler {
             }
         }
 
+        val now = System.currentTimeMillis()
+        val alarmPrefs = context.applicationContext.getSharedPreferences(PREFS_ALARM_STATE, Context.MODE_PRIVATE)
         if (config.hourlyRandomEnabled) {
-            val nextHourly = nextHourlyTriggerMillis(
-                intervalMinutes = config.hourlyIntervalMinutes,
-                startHour = config.hourlyStartHour,
-                endHour = config.hourlyEndHour
-            )
+            val safeInterval = config.hourlyIntervalMinutes.coerceIn(15, 360)
+            val signature = "$safeInterval:${config.hourlyStartHour}:${config.hourlyEndHour}"
+            val storedAt = alarmPrefs.getLong(KEY_HOURLY_TRIGGER_AT, 0L)
+            val storedSig = alarmPrefs.getString(KEY_HOURLY_SIGNATURE, null)
+            val maxValidAt = now + 24L * 60 * 60 * 1000 + safeInterval * 60_000L
+            val keepExisting = !forceRescheduleHourly &&
+                storedSig == signature &&
+                storedAt > now + 2_000L &&
+                storedAt <= maxValidAt
+            val nextHourly = if (keepExisting) {
+                storedAt
+            } else {
+                nextHourlyTriggerMillis(
+                    intervalMinutes = safeInterval,
+                    startHour = config.hourlyStartHour,
+                    endHour = config.hourlyEndHour,
+                    nowMillis = now
+                ).also { computed ->
+                    alarmPrefs.edit()
+                        .putLong(KEY_HOURLY_TRIGGER_AT, computed)
+                        .putString(KEY_HOURLY_SIGNATURE, signature)
+                        .apply()
+                }
+            }
             val hourlyIntent = Intent(context, ReminderAlarmReceiver::class.java).apply {
                 putExtra(AdhkariNotifications.EXTRA_KIND, AdhkariNotifications.KIND_HOURLY_RANDOM)
             }
@@ -259,10 +284,14 @@ object NotificationScheduler {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             scheduleExactOrFallback(alarmManager, nextHourly, hourlyPending)
+        } else if (alarmPrefs.contains(KEY_HOURLY_TRIGGER_AT) || alarmPrefs.contains(KEY_HOURLY_SIGNATURE)) {
+            alarmPrefs.edit()
+                .remove(KEY_HOURLY_TRIGGER_AT)
+                .remove(KEY_HOURLY_SIGNATURE)
+                .apply()
         }
 
         // Schedule active persisted snoozes that are still in the future
-        val now = System.currentTimeMillis()
         config.activeSnoozes
             .filter { it.triggerAtEpochMillis > now }
             .forEach { snooze ->
@@ -277,7 +306,7 @@ object NotificationScheduler {
             putExtra(AdhkariNotifications.EXTRA_PERIOD, snooze.period.key)
             putExtra(AdhkariNotifications.EXTRA_SLOT_ID, snooze.id)
         }
-        val reqCode = 4000 + (snooze.period.ordinal * 100) + (snooze.id.hashCode() and 0x3F)
+        val reqCode = snoozeRequestCode(snooze.period)
         val pending = PendingIntent.getBroadcast(
             context,
             reqCode,
@@ -289,9 +318,13 @@ object NotificationScheduler {
 
     fun cancelSnoozeAlarm(context: Context, snooze: SnoozeEntry) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val reqCode = 4000 + (snooze.period.ordinal * 100) + (snooze.id.hashCode() and 0x3F)
-        cancelPending(alarmManager, context, reqCode)
+        cancelPending(alarmManager, context, snoozeRequestCode(snooze.period))
+        // Also cancel any legacy hash-based snooze PendingIntent created before the fixed per-period ID.
+        val legacyReqCode = 4000 + (snooze.period.ordinal * 100) + (snooze.id.hashCode() and 0x3F)
+        cancelPending(alarmManager, context, legacyReqCode)
     }
+
+    private fun snoozeRequestCode(period: AdhkarPeriod): Int = 4200 + period.ordinal
 
     fun nextSlotTriggerMillis(
         slot: ReminderSlot,
@@ -323,21 +356,25 @@ object NotificationScheduler {
         nowMillis: Long = System.currentTimeMillis()
     ): Long {
         val safeInterval = intervalMinutes.coerceIn(15, 360)
+        val rawStart = startHour.coerceIn(0, 23)
+        val rawEnd = endHour.coerceIn(1, 24)
         val cal = Calendar.getInstance().apply {
             timeInMillis = nowMillis + safeInterval * 60_000L
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
-        if (startHour == 0 && endHour >= 24) {
+        if (rawStart == 0 && rawEnd >= 24) {
             return cal.timeInMillis
         }
+        val effectiveStart = if (rawEnd <= rawStart) 8 else rawStart
+        val effectiveEnd = if (rawEnd <= rawStart) 22 else rawEnd
         val hour = cal.get(Calendar.HOUR_OF_DAY)
-        if (hour < startHour) {
-            cal.set(Calendar.HOUR_OF_DAY, startHour)
+        if (hour < effectiveStart) {
+            cal.set(Calendar.HOUR_OF_DAY, effectiveStart)
             cal.set(Calendar.MINUTE, 0)
-        } else if (hour >= endHour) {
+        } else if (hour >= effectiveEnd) {
             cal.add(Calendar.DAY_OF_YEAR, 1)
-            cal.set(Calendar.HOUR_OF_DAY, startHour)
+            cal.set(Calendar.HOUR_OF_DAY, effectiveStart)
             cal.set(Calendar.MINUTE, 0)
         }
         return cal.timeInMillis
@@ -379,7 +416,7 @@ object NotificationScheduler {
         }
     }
 
-    private fun scheduleExactOrFallback(
+    internal fun scheduleExactOrFallback(
         alarmManager: AlarmManager,
         triggerAtMillis: Long,
         pendingIntent: PendingIntent

@@ -128,8 +128,9 @@ object StreakEngine {
     }
 
     /**
-     * Effective streak visible to the user (0 if gap broke the streak, except yesterday's active streak
-     * which stays displayed until today finishes or misses).
+     * Effective streak visible to the user (0 if gap broke the streak).
+     * Preserves the streak across yesterday (gapDays == 1) and the 1-day grace window
+     * (gapDays == 2, matching [CompanionMood.GRACE_EMBER]).
      */
     fun effectiveStreakCount(
         streakState: StreakState,
@@ -137,7 +138,7 @@ object StreakEngine {
     ): Int {
         val lastActive = streakState.lastActiveLogicalDate ?: return 0
         val gapDays = DailyResetCalculator.daysBetween(lastActive, todayLogicalDate)
-        return if (gapDays <= 1) streakState.currentStreak else 0
+        return if (gapDays <= 2) streakState.currentStreak else 0
     }
 
     data class CompletionOutcome(
@@ -189,8 +190,17 @@ object StreakEngine {
             )
         }
 
-        val yesterday = DailyResetCalculator.previousLogicalDate(todayLogicalDate, 1)
-        val newCount = if (streakState.lastActiveLogicalDate == yesterday) {
+        val gapDays = streakState.lastActiveLogicalDate?.let {
+            DailyResetCalculator.daysBetween(it, todayLogicalDate)
+        }
+        if (gapDays != null && gapDays < 0) {
+            return CompletionOutcome(
+                updatedStreak = streakState,
+                updatedProgress = updatedProgress,
+                streakIncremented = false
+            )
+        }
+        val newCount = if (gapDays != null && gapDays in 1..2 && streakState.currentStreak > 0) {
             streakState.currentStreak + 1
         } else {
             1
@@ -220,8 +230,13 @@ object StreakEngine {
         if (streakState.lastActiveLogicalDate == todayLogicalDate) {
             return streakState
         }
-        val yesterday = DailyResetCalculator.previousLogicalDate(todayLogicalDate, 1)
-        val newCount = if (streakState.lastActiveLogicalDate == yesterday) {
+        val gapDays = streakState.lastActiveLogicalDate?.let {
+            DailyResetCalculator.daysBetween(it, todayLogicalDate)
+        }
+        if (gapDays != null && gapDays <= 0) {
+            return streakState
+        }
+        val newCount = if (gapDays != null && gapDays in 1..2 && streakState.currentStreak > 0) {
             streakState.currentStreak + 1
         } else {
             1

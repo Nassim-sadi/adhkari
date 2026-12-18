@@ -14,28 +14,29 @@ object DailyResetCalculator {
     const val RESET_HOUR_OF_DAY = 3
     private const val MILLIS_PER_DAY = 86_400_000.0
 
+    private data class LogicalDateWindow(
+        val zoneId: String,
+        val startMillis: Long,
+        val endMillis: Long,
+        val logicalDate: String
+    )
+
     @Volatile
-    private var cachedZoneId: String? = null
-    @Volatile
-    private var cachedWindowStartMillis: Long = 0L
-    @Volatile
-    private var cachedWindowEndMillis: Long = 0L
-    @Volatile
-    private var cachedLogicalDate: String? = null
+    private var cachedWindow: LogicalDateWindow? = null
 
     fun logicalDateFor(
         nowMillis: Long = System.currentTimeMillis(),
         timeZone: TimeZone = TimeZone.getDefault()
     ): String {
         val zoneId = timeZone.id
-        val cached = cachedLogicalDate
+        val cached = cachedWindow
         if (
             cached != null &&
-            cachedZoneId == zoneId &&
-            nowMillis >= cachedWindowStartMillis &&
-            nowMillis < cachedWindowEndMillis
+            cached.zoneId == zoneId &&
+            nowMillis >= cached.startMillis &&
+            nowMillis < cached.endMillis
         ) {
-            return cached
+            return cached.logicalDate
         }
         val cal = Calendar.getInstance(timeZone, Locale.US).apply {
             timeInMillis = nowMillis
@@ -47,10 +48,12 @@ object DailyResetCalculator {
             timeInMillis = nextCutoff
             add(Calendar.DAY_OF_YEAR, -1)
         }.timeInMillis
-        cachedWindowStartMillis = prevCutoff
-        cachedWindowEndMillis = nextCutoff
-        cachedZoneId = zoneId
-        cachedLogicalDate = formatted
+        cachedWindow = LogicalDateWindow(
+            zoneId = zoneId,
+            startMillis = prevCutoff,
+            endMillis = nextCutoff,
+            logicalDate = formatted
+        )
         return formatted
     }
 

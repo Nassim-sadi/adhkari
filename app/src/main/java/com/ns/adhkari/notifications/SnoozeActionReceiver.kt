@@ -3,10 +3,12 @@ package com.ns.adhkari.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import com.ns.adhkari.data.LocalStorageService
 import com.ns.adhkari.model.AdhkarPeriod
 import com.ns.adhkari.model.SnoozeEntry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -28,21 +30,31 @@ class SnoozeActionReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val storage = LocalStorageService(appContext)
-                val config = storage.getReminderConfigSnapshot()
-                val triggerAt = System.currentTimeMillis() + minutes * 60_000L
+                val now = System.currentTimeMillis()
                 val entry = SnoozeEntry(
-                    id = "snooze_${period.key}_${System.currentTimeMillis()}",
+                    id = "snooze_${period.key}_$now",
                     period = period,
-                    triggerAtEpochMillis = triggerAt
+                    triggerAtEpochMillis = now + minutes * 60_000L
                 )
-                val updated = config.copy(
-                    activeSnoozes = config.activeSnoozes.filterNot { it.period == period } + entry
-                )
-                storage.saveReminderConfig(updated)
+                var replaced: List<SnoozeEntry> = emptyList()
+                storage.updateReminderConfig { config ->
+                    replaced = config.activeSnoozes.filter { it.period == period }
+                    config.copy(
+                        activeSnoozes = config.activeSnoozes.filterNot { it.period == period } + entry
+                    )
+                }
+                replaced.forEach { NotificationScheduler.cancelSnoozeAlarm(appContext, it) }
                 NotificationScheduler.scheduleSnoozeAlarm(appContext, entry)
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                Log.e(TAG, "Failed handling snooze action", e)
             } finally {
                 pendingResult.finish()
             }
         }
+    }
+
+    private companion object {
+        const val TAG = "SnoozeActionReceiver"
     }
 }

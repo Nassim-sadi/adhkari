@@ -5,14 +5,30 @@ import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
+import android.content.IntentFilter
 import android.os.PowerManager
+import androidx.core.content.ContextCompat
 import com.ns.adhkari.data.LocalStorageService
 import com.ns.adhkari.model.QueuedOverlayPopup
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 object OverlayPopupQueueManager {
 
     private const val REQ_CODE_OVERLAY_DRAIN = 4500
+    private val LOCKED_RETRY_DELAYS_MS = longArrayOf(
+        5L * 60 * 1000,
+        10L * 60 * 1000,
+        20L * 60 * 1000,
+        30L * 60 * 1000
+    )
+
+    private val drainMutex = Mutex()
+    private val receiverLock = Any()
+    private var dynamicUnlockReceiver: UnlockReceiver? = null
+
+    internal fun computeLockedRetryDelayMs(retryCount: Int): Long =
+        LOCKED_RETRY_DELAYS_MS[retryCount.coerceIn(0, LOCKED_RETRY_DELAYS_MS.lastIndex)]
 
     fun isDeviceLockedOrNotInteractive(context: Context): Boolean {
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
@@ -22,84 +38,228 @@ object OverlayPopupQueueManager {
         return locked || !interactive
     }
 
-    suspend fun enqueue(context: Context, popup: QueuedOverlayPopup) {
-        val storage = LocalStorageService(context.applicationContext)
-        storage.enqueueOverlayPopup(popup)
+    /**
+     * Dynamically register/unregister [UnlockReceiver] on the application context.
+     * Android 8+ (API 26+) does not deliver implicit [Intent.ACTION_USER_PRESENT] broadcasts
+     * to manifest-declared receivers, so keeping a runtime receiver active only while items
+     * are pending ensures immediate unlock delivery without wasting battery when idle.
+     */
+    fun syncUnlockReceiver(context: Context, shouldListen: Boolean) {
+        val appContext = context.applicationContext
+        synchronized(receiverLock) {
+            if (shouldListen && dynamicUnlockReceiver == null) {
+                val receiver = UnlockReceiver()
+                val filter = IntentFilter().apply {
+                    addAction(Intent.ACTION_USER_PRESENT)
+                    addAction(Intent.ACTION_SCREEN_ON)
+                }
+                runCatching {
+                    ContextCompat.registerReceiver(
+                        appContext,
+                        receiver,
+                        filter,
+                        ContextCompat.RECEIVER_EXPORTED
+                    )
+                    dynamicUnlockReceiver = receiver
+                }
+            } else if (!shouldListen && dynamicUnlockReceiver != null) {
+                val existing = dynamicUnlockReceiver
+                dynamicUnlockReceiver = null
+                runCatching { appContext.unregisterReceiver(existing) }
+            }
+        }
     }
 
     /**
-     * Drain one queued popup if device is ready. If more remain, schedule next drain in 3 minutes.
-     * Returns true if a popup was shown.
+     * Handles an incoming mini/hourly dhikr when overlays are enabled and permitted.
+     * Returns true if handled by the overlay pipeline (shown now, queued for unlock/spacing,
+     * or delivered via fallback notification when WindowManager rejected addView), or false
+     * if overlays are disabled/unpermitted so the caller should post a normal notification.
      */
-    suspend fun drainIfReady(context: Context, forceShowNext: Boolean = false): Boolean {
+    suspend fun handleIncomingPopup(context: Context, popup: QueuedOverlayPopup): Boolean {
         val appContext = context.applicationContext
         val storage = LocalStorageService(appContext)
-        val queue = storage.peekOverlayQueue()
-        if (queue.isEmpty()) {
-            cancelDrainAlarm(appContext)
-            storage.setOverlayDrainAtMillis(0L)
+        val config = storage.getReminderConfigSnapshot()
+        if (!config.overlayBubbleEnabled || !PermissionHealthHelper.canDrawOverlays(appContext)) {
             return false
         }
-        if (isDeviceLockedOrNotInteractive(appContext)) {
-            // Wait for unlock trigger.
-            return false
+        drainMutex.withLock {
+            storage.enqueueOverlayPopup(popup)
+            drainLocked(
+                appContext = appContext,
+                storage = storage,
+                forceShowNext = false,
+                forceRescheduleAlarm = false
+            )
         }
-        if (!PermissionHealthHelper.canDrawOverlays(appContext)) {
-            // Can't show overlay; keep queue for later (permission may be granted) but don't loop.
+        return true
+    }
+
+    suspend fun enqueue(context: Context, popup: QueuedOverlayPopup) {
+        val appContext = context.applicationContext
+        val storage = LocalStorageService(appContext)
+        drainMutex.withLock {
+            storage.enqueueOverlayPopup(popup)
+        }
+    }
+
+    /**
+     * Drain one queued popup if overlays are enabled and the device is unlocked/ready.
+     * If more remain, schedule the next drain after [LocalStorageService.OVERLAY_DRAIN_DELAY_MS].
+     * While locked, keeps the dynamic unlock receiver registered and schedules a bounded
+     * backoff retry alarm so popups still arrive even if the OS kills the process while locked.
+     * Returns true if an overlay bubble was actually displayed.
+     */
+    suspend fun drainIfReady(
+        context: Context,
+        forceShowNext: Boolean = false,
+        forceRescheduleAlarm: Boolean = false
+    ): Boolean {
+        val appContext = context.applicationContext
+        val storage = LocalStorageService(appContext)
+        return drainMutex.withLock {
+            drainLocked(appContext, storage, forceShowNext, forceRescheduleAlarm)
+        }
+    }
+
+    suspend fun clearPending(context: Context) {
+        val appContext = context.applicationContext
+        val storage = LocalStorageService(appContext)
+        drainMutex.withLock {
+            storage.clearOverlayQueueAndState()
             cancelDrainAlarm(appContext)
-            storage.setOverlayDrainAtMillis(0L)
+            syncUnlockReceiver(appContext, shouldListen = false)
+        }
+    }
+
+    private suspend fun drainLocked(
+        appContext: Context,
+        storage: LocalStorageService,
+        forceShowNext: Boolean,
+        forceRescheduleAlarm: Boolean
+    ): Boolean {
+        val config = storage.getReminderConfigSnapshot()
+        val canDraw = PermissionHealthHelper.canDrawOverlays(appContext)
+        if (!config.overlayBubbleEnabled || !canDraw) {
+            cancelDrainAlarm(appContext)
+            storage.setOverlayRetryState(0L, 0)
+            if (!config.overlayBubbleEnabled) {
+                storage.setOverlayDrainAtMillis(0L)
+            }
+            syncUnlockReceiver(appContext, shouldListen = false)
             return false
         }
 
+        val queue = storage.peekOverlayQueue()
         val now = System.currentTimeMillis()
-        val nextAt = storage.getOverlayDrainAtMillis()
-        if (!forceShowNext && nextAt > now) {
-            // Respect 3-minute spacing; ensure alarm exists.
+        if (queue.isEmpty()) {
+            cancelDrainAlarm(appContext)
+            storage.setOverlayRetryState(0L, 0)
+            if (storage.getOverlayDrainAtMillis() <= now) {
+                storage.setOverlayDrainAtMillis(0L)
+            }
+            syncUnlockReceiver(appContext, shouldListen = false)
+            return false
+        }
+
+        if (isDeviceLockedOrNotInteractive(appContext)) {
+            syncUnlockReceiver(appContext, shouldListen = true)
+            val (rawRetryAt, rawRetryCount) = storage.getOverlayRetryState()
+            val maxValidRetryAt = now + LOCKED_RETRY_DELAYS_MS.last() + 60_000L
+            val retryAt = if (rawRetryAt > maxValidRetryAt) 0L else rawRetryAt
+            val retryCount = if (rawRetryAt > maxValidRetryAt) 0 else rawRetryCount
+            if (retryAt <= now + 1_000L) {
+                val delayMs = computeLockedRetryDelayMs(retryCount)
+                val nextRetryAt = now + delayMs
+                val nextRetryCount = (retryCount + 1).coerceAtMost(LOCKED_RETRY_DELAYS_MS.lastIndex)
+                storage.setOverlayRetryState(nextRetryAt, nextRetryCount)
+                scheduleDrainAlarm(appContext, nextRetryAt)
+            } else if (forceRescheduleAlarm) {
+                scheduleDrainAlarm(appContext, retryAt)
+            }
+            return false
+        }
+
+        // Device is unlocked and interactive; clear locked-retry backoff.
+        storage.setOverlayRetryState(0L, 0)
+
+        val rawNextAt = storage.getOverlayDrainAtMillis()
+        val maxValidDrainAt = now + LocalStorageService.OVERLAY_DRAIN_DELAY_MS + 60_000L
+        val nextAt = if (rawNextAt > maxValidDrainAt) {
+            storage.setOverlayDrainAtMillis(0L)
+            0L
+        } else {
+            rawNextAt
+        }
+        if (!forceShowNext && nextAt > now + 1_000L) {
+            // Respect 3-minute spacing between bubbles; keep unlock listener in case screen turns off.
+            syncUnlockReceiver(appContext, shouldListen = true)
             scheduleDrainAlarm(appContext, nextAt)
             return false
         }
 
-        val next = storage.popNextOverlayPopup() ?: return false
-        val settings = storage.getSettingsSnapshot()
-        val shown = OverlayBubbleManager.showBubble(appContext, next.text, settings.fontChoice)
-        if (!shown) {
-            // Couldn't show now (rare race); put it back at front.
-            storage.enqueueOverlayPopupFront(next)
+        val next = storage.popNextOverlayPopup() ?: run {
+            cancelDrainAlarm(appContext)
+            syncUnlockReceiver(appContext, shouldListen = false)
             return false
         }
 
+        val settings = storage.getSettingsSnapshot()
+        val shown = OverlayBubbleManager.showBubbleAsync(appContext, next.text, settings.fontChoice)
+        if (!shown) {
+            if (isDeviceLockedOrNotInteractive(appContext)) {
+                // Screen locked right before addView ran; put it back at the front for unlock.
+                storage.enqueueOverlayPopupFront(next)
+                syncUnlockReceiver(appContext, shouldListen = true)
+                val nextRetryAt = System.currentTimeMillis() + computeLockedRetryDelayMs(0)
+                storage.setOverlayRetryState(nextRetryAt, 1)
+                scheduleDrainAlarm(appContext, nextRetryAt)
+                return false
+            }
+            // Unlocked and permitted, yet WindowManager rejected addView (e.g., OEM background popup block).
+            AdhkariNotifications.showMiniDhikrNotification(appContext, next.text)
+        }
+
+        val nextDrainAt = System.currentTimeMillis() + LocalStorageService.OVERLAY_DRAIN_DELAY_MS
+        storage.setOverlayDrainAtMillis(nextDrainAt)
+
         val remaining = storage.peekOverlayQueue()
         if (remaining.isNotEmpty()) {
-            val drainAt = System.currentTimeMillis() + LocalStorageService.OVERLAY_DRAIN_DELAY_MS
-            storage.setOverlayDrainAtMillis(drainAt)
-            scheduleDrainAlarm(appContext, drainAt)
+            syncUnlockReceiver(appContext, shouldListen = true)
+            scheduleDrainAlarm(appContext, nextDrainAt)
         } else {
-            storage.setOverlayDrainAtMillis(0L)
             cancelDrainAlarm(appContext)
+            syncUnlockReceiver(appContext, shouldListen = false)
         }
-        return true
+        return shown
     }
 
     fun scheduleDrainAlarm(context: Context, triggerAtMillis: Long) {
         val appContext = context.applicationContext
         val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val pending = drainPendingIntent(appContext)
-        val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            alarmManager.canScheduleExactAlarms()
-        } else {
-            true
-        }
-        if (canExact) {
-            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
-        } else {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
-        }
+        NotificationScheduler.scheduleExactOrFallback(
+            alarmManager = alarmManager,
+            triggerAtMillis = triggerAtMillis,
+            pendingIntent = drainPendingIntent(appContext)
+        )
     }
 
     fun cancelDrainAlarm(context: Context) {
         val appContext = context.applicationContext
         val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        alarmManager.cancel(drainPendingIntent(appContext))
+        val intent = Intent(appContext, ReminderAlarmReceiver::class.java).apply {
+            putExtra(AdhkariNotifications.EXTRA_KIND, AdhkariNotifications.KIND_OVERLAY_DRAIN)
+        }
+        val pending = PendingIntent.getBroadcast(
+            appContext,
+            REQ_CODE_OVERLAY_DRAIN,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (pending != null) {
+            alarmManager.cancel(pending)
+            pending.cancel()
+        }
     }
 
     private fun drainPendingIntent(context: Context): PendingIntent {

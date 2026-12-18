@@ -953,7 +953,7 @@ private fun TasbihStatsRow(
         }
 
         StatBox(
-            label = "الدورات",
+            label = "دورات اليوم",
             value = completedRounds.toString(),
             modifier = Modifier.weight(1f)
         )

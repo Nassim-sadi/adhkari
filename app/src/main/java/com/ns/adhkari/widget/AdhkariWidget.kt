@@ -64,12 +64,13 @@ class IncrementTasbihWidgetAction : ActionCallback {
         glanceId: GlanceId,
         parameters: ActionParameters
     ) {
-        val storage = LocalStorageService(context.applicationContext)
+        val appContext = context.applicationContext
+        val storage = LocalStorageService(appContext)
         val today = DailyResetCalculator.logicalDateFor()
-        val current = storage.getTasbihSnapshot()
-        val outcome = TasbihEngine.onTap(current, today)
-        storage.saveTasbihState(outcome.updatedState)
-        AdhkariWidget().updateAll(context.applicationContext)
+        storage.updateTasbihState { current ->
+            TasbihEngine.onTap(current, today).updatedState
+        }
+        AdhkariWidget.refreshNowIfInstalled(appContext)
     }
 }
 
@@ -81,6 +82,7 @@ class AdhkariWidget : GlanceAppWidget() {
         val repo = AdhkarRepository(appContext)
 
         val today = DailyResetCalculator.logicalDateFor()
+        recordRenderedLogicalDate(appContext, today)
         val progress = storage.getProgressSnapshot()
         val streak = storage.getStreakSnapshot()
         val tasbih = TasbihEngine.normalizeForToday(storage.getTasbihSnapshot(), today)
@@ -298,21 +300,44 @@ class AdhkariWidget : GlanceAppWidget() {
     }
 
     companion object {
+        private const val PREFS_ALARM_STATE = "adhkari_alarm_state"
+        private const val KEY_WIDGET_LOGICAL_DATE = "widget_logical_date"
         private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         @Volatile
         private var pendingUpdateJob: Job? = null
 
-        fun requestUpdate(context: Context) {
+        fun requestUpdate(context: Context, immediate: Boolean = false) {
             val appContext = context.applicationContext
             pendingUpdateJob?.cancel()
             pendingUpdateJob = widgetScope.launch {
-                delay(600)
-                runCatching {
-                    val ids = GlanceAppWidgetManager(appContext).getGlanceIds(AdhkariWidget::class.java)
-                    if (ids.isNotEmpty()) {
-                        AdhkariWidget().updateAll(appContext)
-                    }
+                if (!immediate) {
+                    delay(600)
                 }
+                refreshNowIfInstalled(appContext)
+            }
+        }
+
+        suspend fun refreshNowIfInstalled(context: Context) {
+            val appContext = context.applicationContext
+            runCatching {
+                val ids = GlanceAppWidgetManager(appContext).getGlanceIds(AdhkariWidget::class.java)
+                if (ids.isNotEmpty()) {
+                    AdhkariWidget().updateAll(appContext)
+                }
+            }
+        }
+
+        suspend fun refreshIfLogicalDayChanged(context: Context, todayLogical: String) {
+            val appContext = context.applicationContext
+            val prefs = appContext.getSharedPreferences(PREFS_ALARM_STATE, Context.MODE_PRIVATE)
+            if (prefs.getString(KEY_WIDGET_LOGICAL_DATE, null) == todayLogical) return
+            refreshNowIfInstalled(appContext)
+        }
+
+        private fun recordRenderedLogicalDate(context: Context, todayLogical: String) {
+            val prefs = context.getSharedPreferences(PREFS_ALARM_STATE, Context.MODE_PRIVATE)
+            if (prefs.getString(KEY_WIDGET_LOGICAL_DATE, null) != todayLogical) {
+                prefs.edit().putString(KEY_WIDGET_LOGICAL_DATE, todayLogical).apply()
             }
         }
     }

@@ -72,6 +72,7 @@ import com.ns.adhkari.ui.screens.ReaderScreen
 import com.ns.adhkari.ui.screens.RemindersScreen
 import com.ns.adhkari.ui.screens.SettingsScreen
 import com.ns.adhkari.ui.theme.AdhkariTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -142,8 +143,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        lifecycleScope.launch {
-            runCatching { OverlayPopupQueueManager.drainIfReady(applicationContext, forceShowNext = true) }
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { OverlayPopupQueueManager.drainIfReady(applicationContext) }
         }
     }
 }
@@ -281,25 +282,25 @@ private fun MainContent(
             startDestination = AdhkariRoutes.MAIN,
             enterTransition = {
                 slideInHorizontally(
-                    initialOffsetX = { fullWidth -> fullWidth / 5 },
+                    initialOffsetX = { fullWidth -> -fullWidth / 5 },
                     animationSpec = tween(260, easing = FastOutSlowInEasing)
                 ) + fadeIn(animationSpec = tween(220))
             },
             exitTransition = {
                 slideOutHorizontally(
-                    targetOffsetX = { fullWidth -> -fullWidth / 8 },
+                    targetOffsetX = { fullWidth -> fullWidth / 8 },
                     animationSpec = tween(240, easing = FastOutSlowInEasing)
                 )
             },
             popEnterTransition = {
                 slideInHorizontally(
-                    initialOffsetX = { fullWidth -> -fullWidth / 8 },
+                    initialOffsetX = { fullWidth -> fullWidth / 8 },
                     animationSpec = tween(240, easing = FastOutSlowInEasing)
                 )
             },
             popExitTransition = {
                 slideOutHorizontally(
-                    targetOffsetX = { fullWidth -> fullWidth / 4 },
+                    targetOffsetX = { fullWidth -> -fullWidth / 4 },
                     animationSpec = tween(240, easing = FastOutSlowInEasing)
                 ) + fadeOut(animationSpec = tween(180))
             }

@@ -29,7 +29,12 @@ object TasbihEngine {
         return if (state.todayLogicalDate == todayLogicalDate) {
             state
         } else {
-            state.copy(todayCount = 0, todayLogicalDate = todayLogicalDate)
+            state.copy(
+                currentCount = 0,
+                completedRounds = 0,
+                todayCount = 0,
+                todayLogicalDate = todayLogicalDate
+            )
         }
     }
 

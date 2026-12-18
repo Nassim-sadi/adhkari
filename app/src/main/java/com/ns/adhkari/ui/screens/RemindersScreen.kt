@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import com.ns.adhkari.model.AdhkarPeriod
 import com.ns.adhkari.model.ReminderSlot
 import com.ns.adhkari.model.SnoozeEntry
+import com.ns.adhkari.notifications.NotificationScheduler
 import com.ns.adhkari.notifications.PermissionHealthHelper
 import com.ns.adhkari.ui.AdhkariUiState
 import com.ns.adhkari.ui.theme.AdhkariThemeTokens
@@ -181,7 +182,9 @@ fun RemindersScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                if (!uiState.permissionHealth.notificationsGranted || !uiState.permissionHealth.exactAlarmsAllowed) {
+                val needsCorePerms = !uiState.permissionHealth.notificationsGranted || !uiState.permissionHealth.exactAlarmsAllowed
+                val needsBatteryForOverlay = uiState.reminderConfig.overlayBubbleEnabled && !uiState.permissionHealth.batteryUnrestricted
+                if (needsCorePerms || needsBatteryForOverlay) {
                     item(key = "perm_warning", contentType = "perm_warning") {
                         Card(
                             shape = MaterialTheme.shapes.medium,
@@ -205,11 +208,18 @@ fun RemindersScreen(
                                     tint = tokens.warning
                                 )
                                 Text(
-                                    text = "تأكد من تفعيل أذونات التنبيه لضمان دقة المواعيد",
+                                    text = if (needsCorePerms) {
+                                        "تأكد من تفعيل أذونات التنبيه لضمان دقة المواعيد"
+                                    } else {
+                                        "استثنِ التطبيق من توفير البطارية لضمان ظهور الفقاعة في الخلفية"
+                                    },
                                     style = MaterialTheme.typography.titleMedium
                                 )
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 if (!uiState.permissionHealth.notificationsGranted) {
                                     FilledTonalButton(
                                         onClick = {
@@ -218,16 +228,26 @@ fun RemindersScreen(
                                             } else {
                                                 PermissionHealthHelper.openNotificationSettings(context)
                                             }
-                                        }
+                                        },
+                                        modifier = Modifier.testTag("reminders_enable_notifications_button")
                                     ) {
                                         Text("تفعيل الإشعارات")
                                     }
                                 }
                                 if (!uiState.permissionHealth.exactAlarmsAllowed) {
                                     OutlinedButton(
-                                        onClick = { PermissionHealthHelper.openExactAlarmSettings(context) }
+                                        onClick = { PermissionHealthHelper.openExactAlarmSettings(context) },
+                                        modifier = Modifier.testTag("reminders_exact_alarms_button")
                                     ) {
                                         Text("المنبهات الدقيقة")
+                                    }
+                                }
+                                if (needsBatteryForOverlay) {
+                                    OutlinedButton(
+                                        onClick = { PermissionHealthHelper.openBatterySettings(context) },
+                                        modifier = Modifier.testTag("reminders_battery_settings_button")
+                                    ) {
+                                        Text("استثناء البطارية")
                                     }
                                 }
                             }
@@ -308,10 +328,9 @@ fun RemindersScreen(
                 }
             }
 
-            // Hourly Random Adhkar & Messenger-style Floating Bubble
+            // Hourly Random Adhkar
             item(key = "hourly_random_card", contentType = "hourly_random") {
                 val cfg = uiState.reminderConfig
-                val overlayAllowed = uiState.permissionHealth.overlayAllowed
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -416,68 +435,6 @@ fun RemindersScreen(
                                     label = { Text("طوال اليوم (24 ساعة)") }
                                 )
                             }
-
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-
-                            // Floating Messenger-style Bubble Toggle
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "فقاعة عائمة فوق التطبيقات",
-                                        style = MaterialTheme.typography.titleMedium
-                                    )
-                                    Text(
-                                        text = if (overlayAllowed) {
-                                            "إذن الظهور فوق التطبيقات مفعّل ✓ — تظهر فقاعة دائرية قابلة للسحب وتختفي بضغطة"
-                                        } else {
-                                            "تظهر فوق التطبيقات الأخرى وتختفي بنقرة واحدة (يتطلب إذن الظهور فوق التطبيقات)"
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Switch(
-                                    checked = cfg.overlayBubbleEnabled && overlayAllowed,
-                                    onCheckedChange = { checked ->
-                                        val applied = onToggleOverlayBubble(checked)
-                                        if (!applied) {
-                                            showOverlayPermissionDialog = true
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("overlay_bubble_switch")
-                                )
-                            }
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (!overlayAllowed) {
-                                    Button(
-                                        onClick = { showOverlayPermissionDialog = true },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("grant_overlay_button")
-                                    ) {
-                                        Text("تفعيل إذن الفقاعة")
-                                    }
-                                }
-                                FilledTonalButton(
-                                    onClick = {
-                                        val launched = onTestFloatingBubble()
-                                        if (!launched) {
-                                            showOverlayPermissionDialog = true
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("test_floating_bubble_button")
-                                ) {
-                                    Text("تجربة الفقاعة الآن")
-                                }
-                            }
                         }
                     }
                 }
@@ -506,7 +463,7 @@ fun RemindersScreen(
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = "تظهر كتنبيه علوي فوق التطبيقات الأخرى (مثل: الله أكبر، أستغفر الله، وآيات قصيرة من القرآن) دون الحاجة لأذونات إضافية",
+                                    text = "تظهر كإشعار علوي أو فقاعة عائمة عند تفعيلها (مثل: الله أكبر، أستغفر الله، وآيات قصيرة من القرآن)",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -539,12 +496,90 @@ fun RemindersScreen(
                                 }
                                 OutlinedButton(
                                     onClick = { dialogRequest = SlotDialogRequest.AddMini() },
-                                    modifier = Modifier.fillMaxWidth()
+                                    enabled = uiState.reminderConfig.miniReminderSlots.size < NotificationScheduler.MAX_SLOTS_PER_GROUP,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("add_mini_slot_button")
                                 ) {
                                     Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("إضافة وقت للذكر الخفيف")
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Floating Messenger-style Bubble (applies to both hourly and fixed-time mini reminders)
+            item(key = "floating_bubble_card", contentType = "floating_bubble") {
+                val cfg = uiState.reminderConfig
+                val overlayAllowed = uiState.permissionHealth.overlayAllowed
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, AdhkariThemeTokens.colors.cardBorder)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "فقاعة عائمة فوق التطبيقات",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = if (overlayAllowed) {
+                                        "إذن الظهور فوق التطبيقات مفعّل ✓ — تنطبق على الأذكار الدورية والأوقات المحددة وتختفي بضغطة"
+                                    } else {
+                                        "تعرض الأذكار الدورية والأوقات المحددة فوق التطبيقات وتختفي بنقرة (يتطلب إذن الظهور فوق التطبيقات)"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Switch(
+                                checked = cfg.overlayBubbleEnabled && overlayAllowed,
+                                onCheckedChange = { checked ->
+                                    val applied = onToggleOverlayBubble(checked)
+                                    if (!applied) {
+                                        showOverlayPermissionDialog = true
+                                    }
+                                },
+                                modifier = Modifier.testTag("overlay_bubble_switch")
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!overlayAllowed) {
+                                Button(
+                                    onClick = { showOverlayPermissionDialog = true },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("grant_overlay_button")
+                                ) {
+                                    Text("تفعيل إذن الفقاعة")
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    val launched = onTestFloatingBubble()
+                                    if (!launched) {
+                                        showOverlayPermissionDialog = true
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("test_floating_bubble_button")
+                            ) {
+                                Text("تجربة الفقاعة الآن")
                             }
                         }
                     }

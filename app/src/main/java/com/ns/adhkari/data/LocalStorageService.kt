@@ -2,18 +2,22 @@ package com.ns.adhkari.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.ns.adhkari.logic.DailyResetCalculator
+import com.ns.adhkari.logic.TasbihEngine
 import com.ns.adhkari.model.AdhkarPeriod
 import com.ns.adhkari.model.AppSettings
 import com.ns.adhkari.model.ArabicFontChoice
 import com.ns.adhkari.model.DailySessionProgress
+import com.ns.adhkari.model.QueuedOverlayPopup
 import com.ns.adhkari.model.ReaderViewMode
 import com.ns.adhkari.model.ReminderConfig
 import com.ns.adhkari.model.ReminderSlot
@@ -69,11 +73,14 @@ class LocalStorageService(private val context: Context) {
         val TASBIH_JSON = stringPreferencesKey("tasbih_json")
         val OVERLAY_QUEUE_JSON = stringPreferencesKey("overlay_queue_json")
         val OVERLAY_DRAIN_AT = stringPreferencesKey("overlay_drain_at_millis")
+        val OVERLAY_RETRY_AT = longPreferencesKey("overlay_retry_at_millis")
+        val OVERLAY_RETRY_COUNT = intPreferencesKey("overlay_retry_count")
     }
 
     companion object {
         private const val MAX_OVERLAY_QUEUE = 20
         private const val OVERLAY_QUEUE_MAX_AGE_MS = 12L * 60 * 60 * 1000
+        private const val MAX_BACKUP_CHARS = 2 * 1024 * 1024
         const val OVERLAY_DRAIN_DELAY_MS = 3L * 60 * 1000
     }
 
@@ -249,23 +256,26 @@ class LocalStorageService(private val context: Context) {
     suspend fun getSettingsSnapshot(): AppSettings = settingsFlow.first()
 
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val current = getSettingsSnapshot()
-        val updated = transform(current)
         context.adhkariDataStore.edit { prefs ->
-            prefs[Keys.FONT_CHOICE] = updated.fontChoice.id
-            prefs[Keys.FONT_SIZE_SP] = updated.fontSizeSp
-            prefs[Keys.LINE_HEIGHT_MULT] = updated.lineHeightMultiplier
-            prefs[Keys.SHOW_TASHKEEL] = updated.showTashkeel
-            prefs[Keys.SHOW_REFERENCES] = updated.showReferences
-            prefs[Keys.TAP_ANYWHERE] = updated.tapAnywhereToCount
-            prefs[Keys.AUTO_ADVANCE] = updated.autoAdvanceOnComplete
-            prefs[Keys.HAPTIC_ON_TAP] = updated.hapticOnTap
-            prefs[Keys.COMPLETION_CHIME] = updated.completionChime
-            prefs[Keys.STREAK_RULE] = updated.streakRule.id
-            prefs[Keys.THEME_CHOICE] = updated.themeChoice.id
-            prefs[Keys.PREFERRED_VIEW_MODE] = updated.preferredViewMode.id
-            prefs[Keys.ONBOARDING_COMPLETED] = updated.onboardingCompleted
+            val updated = transform(readSettings(prefs))
+            writeSettings(prefs, updated)
         }
+    }
+
+    private fun writeSettings(prefs: MutablePreferences, updated: AppSettings) {
+        prefs[Keys.FONT_CHOICE] = updated.fontChoice.id
+        prefs[Keys.FONT_SIZE_SP] = updated.fontSizeSp
+        prefs[Keys.LINE_HEIGHT_MULT] = updated.lineHeightMultiplier
+        prefs[Keys.SHOW_TASHKEEL] = updated.showTashkeel
+        prefs[Keys.SHOW_REFERENCES] = updated.showReferences
+        prefs[Keys.TAP_ANYWHERE] = updated.tapAnywhereToCount
+        prefs[Keys.AUTO_ADVANCE] = updated.autoAdvanceOnComplete
+        prefs[Keys.HAPTIC_ON_TAP] = updated.hapticOnTap
+        prefs[Keys.COMPLETION_CHIME] = updated.completionChime
+        prefs[Keys.STREAK_RULE] = updated.streakRule.id
+        prefs[Keys.THEME_CHOICE] = updated.themeChoice.id
+        prefs[Keys.PREFERRED_VIEW_MODE] = updated.preferredViewMode.id
+        prefs[Keys.ONBOARDING_COMPLETED] = updated.onboardingCompleted
     }
 
     suspend fun saveProgress(progress: DailySessionProgress) {
@@ -282,18 +292,22 @@ class LocalStorageService(private val context: Context) {
 
     suspend fun saveStreak(streak: StreakState) {
         context.adhkariDataStore.edit { prefs ->
-            prefs[Keys.STREAK_CURRENT] = streak.currentStreak
-            prefs[Keys.STREAK_BEST] = streak.bestStreak
-            if (streak.lastActiveLogicalDate != null) {
-                prefs[Keys.STREAK_LAST_ACTIVE] = streak.lastActiveLogicalDate
-            } else {
-                prefs.remove(Keys.STREAK_LAST_ACTIVE)
-            }
-            if (streak.lastDoubleLogicalDate != null) {
-                prefs[Keys.STREAK_LAST_DOUBLE] = streak.lastDoubleLogicalDate
-            } else {
-                prefs.remove(Keys.STREAK_LAST_DOUBLE)
-            }
+            writeStreak(prefs, streak)
+        }
+    }
+
+    private fun writeStreak(prefs: MutablePreferences, streak: StreakState) {
+        prefs[Keys.STREAK_CURRENT] = streak.currentStreak
+        prefs[Keys.STREAK_BEST] = streak.bestStreak
+        if (streak.lastActiveLogicalDate != null) {
+            prefs[Keys.STREAK_LAST_ACTIVE] = streak.lastActiveLogicalDate
+        } else {
+            prefs.remove(Keys.STREAK_LAST_ACTIVE)
+        }
+        if (streak.lastDoubleLogicalDate != null) {
+            prefs[Keys.STREAK_LAST_DOUBLE] = streak.lastDoubleLogicalDate
+        } else {
+            prefs.remove(Keys.STREAK_LAST_DOUBLE)
         }
     }
 
@@ -303,10 +317,30 @@ class LocalStorageService(private val context: Context) {
         }
     }
 
+    suspend fun updateReminderConfig(transform: (ReminderConfig) -> ReminderConfig): ReminderConfig {
+        lateinit var result: ReminderConfig
+        context.adhkariDataStore.edit { prefs ->
+            val current = decodeReminderConfig(prefs[Keys.REMINDERS_JSON])
+            result = transform(current)
+            prefs[Keys.REMINDERS_JSON] = encodeReminderConfig(result)
+        }
+        return result
+    }
+
     suspend fun saveTasbihState(state: TasbihState) {
         context.adhkariDataStore.edit { prefs ->
             prefs[Keys.TASBIH_JSON] = encodeTasbihState(state)
         }
+    }
+
+    suspend fun updateTasbihState(transform: (TasbihState) -> TasbihState): TasbihState {
+        lateinit var result: TasbihState
+        context.adhkariDataStore.edit { prefs ->
+            val current = decodeTasbihState(prefs[Keys.TASBIH_JSON])
+            result = transform(current)
+            prefs[Keys.TASBIH_JSON] = encodeTasbihState(result)
+        }
+        return result
     }
 
     suspend fun nextMiniDhikrIndex(listSize: Int): Int {
@@ -322,7 +356,7 @@ class LocalStorageService(private val context: Context) {
 
     // ── Overlay popup queue (locked-screen deferral) ───────────────────────────
 
-    suspend fun enqueueOverlayPopup(popup: com.ns.adhkari.model.QueuedOverlayPopup) {
+    suspend fun enqueueOverlayPopup(popup: QueuedOverlayPopup) {
         context.adhkariDataStore.edit { prefs ->
             val queue = decodeOverlayQueue(prefs[Keys.OVERLAY_QUEUE_JSON]).toMutableList()
             queue.add(popup)
@@ -334,7 +368,7 @@ class LocalStorageService(private val context: Context) {
         }
     }
 
-    suspend fun enqueueOverlayPopupFront(popup: com.ns.adhkari.model.QueuedOverlayPopup) {
+    suspend fun enqueueOverlayPopupFront(popup: QueuedOverlayPopup) {
         context.adhkariDataStore.edit { prefs ->
             val queue = decodeOverlayQueue(prefs[Keys.OVERLAY_QUEUE_JSON]).toMutableList()
             queue.add(0, popup)
@@ -346,29 +380,37 @@ class LocalStorageService(private val context: Context) {
         }
     }
 
-    suspend fun peekOverlayQueue(): List<com.ns.adhkari.model.QueuedOverlayPopup> {
+    suspend fun peekOverlayQueue(): List<QueuedOverlayPopup> {
         val prefs = context.adhkariDataStore.data.first()
+        val raw = prefs[Keys.OVERLAY_QUEUE_JSON] ?: return emptyList()
         val now = System.currentTimeMillis()
-        val cleaned = decodeOverlayQueue(prefs[Keys.OVERLAY_QUEUE_JSON])
+        val decoded = decodeOverlayQueue(raw)
+        val cleaned = decoded
             .filter { now - it.createdAtEpochMillis <= OVERLAY_QUEUE_MAX_AGE_MS }
             .takeLast(MAX_OVERLAY_QUEUE)
-        val raw = prefs[Keys.OVERLAY_QUEUE_JSON]
-        val encoded = encodeOverlayQueue(cleaned)
-        if (raw != encoded) {
-            context.adhkariDataStore.edit { it[Keys.OVERLAY_QUEUE_JSON] = encoded }
+        if (cleaned.size != decoded.size) {
+            context.adhkariDataStore.edit { it[Keys.OVERLAY_QUEUE_JSON] = encodeOverlayQueue(cleaned) }
         }
         return cleaned
     }
 
-    suspend fun popNextOverlayPopup(): com.ns.adhkari.model.QueuedOverlayPopup? {
-        var next: com.ns.adhkari.model.QueuedOverlayPopup? = null
+    suspend fun popNextOverlayPopup(): QueuedOverlayPopup? {
+        var next: QueuedOverlayPopup? = null
         context.adhkariDataStore.edit { prefs ->
+            val raw = prefs[Keys.OVERLAY_QUEUE_JSON] ?: return@edit
             val now = System.currentTimeMillis()
-            val queue = decodeOverlayQueue(prefs[Keys.OVERLAY_QUEUE_JSON])
+            val decoded = decodeOverlayQueue(raw)
+            val queue = decoded
                 .filter { now - it.createdAtEpochMillis <= OVERLAY_QUEUE_MAX_AGE_MS }
                 .takeLast(MAX_OVERLAY_QUEUE)
                 .toMutableList()
-            next = if (queue.isEmpty()) null else queue.removeAt(0)
+            if (queue.isEmpty()) {
+                if (decoded.isNotEmpty()) {
+                    prefs[Keys.OVERLAY_QUEUE_JSON] = encodeOverlayQueue(emptyList())
+                }
+                return@edit
+            }
+            next = queue.removeAt(0)
             prefs[Keys.OVERLAY_QUEUE_JSON] = encodeOverlayQueue(queue)
         }
         return next
@@ -382,6 +424,37 @@ class LocalStorageService(private val context: Context) {
     suspend fun setOverlayDrainAtMillis(value: Long) {
         context.adhkariDataStore.edit { prefs ->
             if (value <= 0L) prefs.remove(Keys.OVERLAY_DRAIN_AT) else prefs[Keys.OVERLAY_DRAIN_AT] = value.toString()
+        }
+    }
+
+    suspend fun getOverlayRetryState(): Pair<Long, Int> {
+        val prefs = context.adhkariDataStore.data.first()
+        val retryAt = prefs[Keys.OVERLAY_RETRY_AT] ?: 0L
+        val retryCount = prefs[Keys.OVERLAY_RETRY_COUNT] ?: 0
+        return retryAt to retryCount
+    }
+
+    suspend fun setOverlayRetryState(retryAtMillis: Long, retryCount: Int) {
+        context.adhkariDataStore.edit { prefs ->
+            if (retryAtMillis <= 0L) {
+                prefs.remove(Keys.OVERLAY_RETRY_AT)
+            } else {
+                prefs[Keys.OVERLAY_RETRY_AT] = retryAtMillis
+            }
+            if (retryCount <= 0) {
+                prefs.remove(Keys.OVERLAY_RETRY_COUNT)
+            } else {
+                prefs[Keys.OVERLAY_RETRY_COUNT] = retryCount
+            }
+        }
+    }
+
+    suspend fun clearOverlayQueueAndState() {
+        context.adhkariDataStore.edit { prefs ->
+            prefs.remove(Keys.OVERLAY_QUEUE_JSON)
+            prefs.remove(Keys.OVERLAY_DRAIN_AT)
+            prefs.remove(Keys.OVERLAY_RETRY_AT)
+            prefs.remove(Keys.OVERLAY_RETRY_COUNT)
         }
     }
 
@@ -464,48 +537,65 @@ class LocalStorageService(private val context: Context) {
     }
 
     suspend fun importBackupJson(rawJson: String): Result<Unit> = runCatching {
+        require(rawJson.length <= MAX_BACKUP_CHARS) { "ملف النسخة الاحتياطية كبير جداً" }
         val root = JSONObject(rawJson)
-        require(root.has("settings") || root.has("streak") || root.has("tasbih")) {
+        val hasSettings = root.has("settings")
+        val hasStreak = root.has("streak")
+        val hasReminders = root.has("reminders")
+        val hasTasbih = root.has("tasbih")
+        require(hasSettings || hasStreak || hasReminders || hasTasbih) {
             "ملف النسخة الاحتياطية غير صالح"
         }
 
-        root.optJSONObject("settings")?.let { s ->
-            updateSettings { current ->
-                current.copy(
-                    fontChoice = ArabicFontChoice.fromId(s.optString("fontChoice", current.fontChoice.id)),
-                    fontSizeSp = s.optDouble("fontSizeSp", current.fontSizeSp.toDouble()).toFloat().coerceIn(16f, 34f),
-                    lineHeightMultiplier = s.optDouble("lineHeightMultiplier", current.lineHeightMultiplier.toDouble()).toFloat().coerceIn(1.35f, 2.25f),
-                    showTashkeel = s.optBoolean("showTashkeel", current.showTashkeel),
-                    showReferences = s.optBoolean("showReferences", current.showReferences),
-                    tapAnywhereToCount = s.optBoolean("tapAnywhereToCount", current.tapAnywhereToCount),
-                    autoAdvanceOnComplete = s.optBoolean("autoAdvanceOnComplete", current.autoAdvanceOnComplete),
-                    hapticOnTap = s.optBoolean("hapticOnTap", current.hapticOnTap),
-                    completionChime = s.optBoolean("completionChime", current.completionChime),
-                    streakRule = StreakRule.fromId(s.optString("streakRule", current.streakRule.id)),
-                    themeChoice = ThemeChoice.fromId(s.optString("themeChoice", current.themeChoice.id)),
-                    preferredViewMode = ReaderViewMode.fromId(s.optString("preferredViewMode", current.preferredViewMode.id)),
+        // Validate and parse all present sections strictly before committing any change.
+        val settingsObj = if (hasSettings) root.getJSONObject("settings") else null
+        val parsedStreak = if (hasStreak) {
+            val st = root.getJSONObject("streak")
+            val current = st.optInt("currentStreak", 0).coerceAtLeast(0)
+            val best = maxOf(st.optInt("bestStreak", 0).coerceAtLeast(0), current)
+            StreakState(
+                currentStreak = current,
+                bestStreak = best,
+                lastActiveLogicalDate = st.optString("lastActiveLogicalDate").ifBlank { null },
+                lastDoubleLogicalDate = st.optString("lastDoubleLogicalDate").ifBlank { null }
+            )
+        } else null
+        val parsedReminders = if (hasReminders) {
+            parseReminderConfig(root.getJSONObject("reminders"))
+        } else null
+        val parsedTasbih = if (hasTasbih) {
+            parseTasbihState(root.getJSONObject("tasbih"), DailyResetCalculator.logicalDateFor())
+        } else null
+
+        context.adhkariDataStore.edit { prefs ->
+            if (settingsObj != null) {
+                val current = readSettings(prefs)
+                val updated = current.copy(
+                    fontChoice = ArabicFontChoice.fromId(settingsObj.optString("fontChoice", current.fontChoice.id)),
+                    fontSizeSp = settingsObj.optDouble("fontSizeSp", current.fontSizeSp.toDouble()).toFloat().coerceIn(16f, 34f),
+                    lineHeightMultiplier = settingsObj.optDouble("lineHeightMultiplier", current.lineHeightMultiplier.toDouble()).toFloat().coerceIn(1.35f, 2.25f),
+                    showTashkeel = settingsObj.optBoolean("showTashkeel", current.showTashkeel),
+                    showReferences = settingsObj.optBoolean("showReferences", current.showReferences),
+                    tapAnywhereToCount = settingsObj.optBoolean("tapAnywhereToCount", current.tapAnywhereToCount),
+                    autoAdvanceOnComplete = settingsObj.optBoolean("autoAdvanceOnComplete", current.autoAdvanceOnComplete),
+                    hapticOnTap = settingsObj.optBoolean("hapticOnTap", current.hapticOnTap),
+                    completionChime = settingsObj.optBoolean("completionChime", current.completionChime),
+                    streakRule = StreakRule.fromId(settingsObj.optString("streakRule", current.streakRule.id)),
+                    themeChoice = ThemeChoice.fromId(settingsObj.optString("themeChoice", current.themeChoice.id)),
+                    preferredViewMode = ReaderViewMode.fromId(settingsObj.optString("preferredViewMode", current.preferredViewMode.id)),
                     onboardingCompleted = true
                 )
+                writeSettings(prefs, updated)
             }
-        }
-
-        root.optJSONObject("streak")?.let { st ->
-            saveStreak(
-                StreakState(
-                    currentStreak = st.optInt("currentStreak", 0).coerceAtLeast(0),
-                    bestStreak = st.optInt("bestStreak", 0).coerceAtLeast(0),
-                    lastActiveLogicalDate = st.optString("lastActiveLogicalDate").ifBlank { null },
-                    lastDoubleLogicalDate = st.optString("lastDoubleLogicalDate").ifBlank { null }
-                )
-            )
-        }
-
-        root.optJSONObject("reminders")?.let { remObj ->
-            saveReminderConfig(decodeReminderConfig(remObj.toString()))
-        }
-
-        root.optJSONObject("tasbih")?.let { tasObj ->
-            saveTasbihState(decodeTasbihState(tasObj.toString()))
+            if (parsedStreak != null) {
+                writeStreak(prefs, parsedStreak)
+            }
+            if (parsedReminders != null) {
+                prefs[Keys.REMINDERS_JSON] = encodeReminderConfig(parsedReminders)
+            }
+            if (parsedTasbih != null) {
+                prefs[Keys.TASBIH_JSON] = encodeTasbihState(parsedTasbih)
+            }
         }
     }
 
@@ -557,44 +647,52 @@ class LocalStorageService(private val context: Context) {
 
     private fun decodeReminderConfig(json: String?): ReminderConfig {
         if (json.isNullOrBlank()) return ReminderConfig()
-        return runCatching {
-            val root = JSONObject(json)
-            val now = System.currentTimeMillis()
-            val snoozes = buildList {
-                val arr = root.optJSONArray("activeSnoozes")
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.getJSONObject(i)
-                        val triggerAt = obj.getLong("triggerAtEpochMillis")
-                        if (triggerAt > now - 60_000L) {
-                            add(
-                                SnoozeEntry(
-                                    id = obj.getString("id"),
-                                    period = AdhkarPeriod.fromKey(obj.optString("period")),
-                                    triggerAtEpochMillis = triggerAt
-                                )
+        return runCatching { parseReminderConfig(JSONObject(json)) }.getOrDefault(ReminderConfig())
+    }
+
+    private fun parseReminderConfig(root: JSONObject): ReminderConfig {
+        val now = System.currentTimeMillis()
+        val snoozes = buildList {
+            val arr = root.optJSONArray("activeSnoozes")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val triggerAt = obj.getLong("triggerAtEpochMillis")
+                    if (triggerAt > now - 60_000L) {
+                        add(
+                            SnoozeEntry(
+                                id = obj.getString("id"),
+                                period = AdhkarPeriod.fromKey(obj.optString("period")),
+                                triggerAtEpochMillis = triggerAt
                             )
-                        }
+                        )
                     }
                 }
             }
-            ReminderConfig(
-                morningSlots = decodeSlots(root.optJSONArray("morningSlots"))
-                    ?: ReminderConfig.defaultMorningSlots(),
-                eveningSlots = decodeSlots(root.optJSONArray("eveningSlots"))
-                    ?: ReminderConfig.defaultEveningSlots(),
-                smartSameDayAutoCancel = root.optBoolean("smartSameDayAutoCancel", true),
-                miniRemindersEnabled = root.optBoolean("miniRemindersEnabled", true),
-                miniReminderSlots = decodeSlots(root.optJSONArray("miniReminderSlots"))
-                    ?: ReminderConfig.defaultMiniSlots(),
-                hourlyRandomEnabled = root.optBoolean("hourlyRandomEnabled", true),
-                hourlyIntervalMinutes = root.optInt("hourlyIntervalMinutes", 60).coerceIn(15, 360),
-                hourlyStartHour = root.optInt("hourlyStartHour", 8).coerceIn(0, 23),
-                hourlyEndHour = root.optInt("hourlyEndHour", 22).coerceIn(1, 24),
-                overlayBubbleEnabled = root.optBoolean("overlayBubbleEnabled", false),
-                activeSnoozes = snoozes.distinctBy { it.id }
-            )
-        }.getOrDefault(ReminderConfig())
+        }
+        val rawStart = root.optInt("hourlyStartHour", 8).coerceIn(0, 23)
+        val rawEnd = root.optInt("hourlyEndHour", 22).coerceIn(1, 24)
+        val (hourlyStart, hourlyEnd) = when {
+            rawStart == 0 && rawEnd >= 24 -> 0 to 24
+            rawEnd <= rawStart -> 8 to 22
+            else -> rawStart to rawEnd
+        }
+        return ReminderConfig(
+            morningSlots = decodeSlots(root.optJSONArray("morningSlots"))
+                ?: ReminderConfig.defaultMorningSlots(),
+            eveningSlots = decodeSlots(root.optJSONArray("eveningSlots"))
+                ?: ReminderConfig.defaultEveningSlots(),
+            smartSameDayAutoCancel = root.optBoolean("smartSameDayAutoCancel", true),
+            miniRemindersEnabled = root.optBoolean("miniRemindersEnabled", true),
+            miniReminderSlots = decodeSlots(root.optJSONArray("miniReminderSlots"))
+                ?: ReminderConfig.defaultMiniSlots(),
+            hourlyRandomEnabled = root.optBoolean("hourlyRandomEnabled", true),
+            hourlyIntervalMinutes = root.optInt("hourlyIntervalMinutes", 60).coerceIn(15, 360),
+            hourlyStartHour = hourlyStart,
+            hourlyEndHour = hourlyEnd,
+            overlayBubbleEnabled = root.optBoolean("overlayBubbleEnabled", false),
+            activeSnoozes = snoozes.distinctBy { it.id }
+        )
     }
 
     private fun encodeSlots(slots: List<ReminderSlot>): JSONArray =
@@ -619,8 +717,8 @@ class LocalStorageService(private val context: Context) {
                 add(
                     ReminderSlot(
                         id = obj.getString("id"),
-                        hour = obj.getInt("hour"),
-                        minute = obj.getInt("minute"),
+                        hour = obj.getInt("hour").coerceIn(0, 23),
+                        minute = obj.getInt("minute").coerceIn(0, 59),
                         enabled = obj.optBoolean("enabled", true)
                     )
                 )
@@ -671,74 +769,76 @@ class LocalStorageService(private val context: Context) {
         if (json.isNullOrBlank()) {
             return TasbihState(todayLogicalDate = today)
         }
-        return runCatching {
-            val root = JSONObject(json)
-            val arr = root.optJSONArray("presets")
-            val decodedPresets = if (arr != null && arr.length() > 0) {
-                buildList {
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.getJSONObject(i)
-                        val id = obj.getString("id")
-                        if (id == TasbihState.POST_PRAYER_SEQUENCE_ID) {
-                            add(TasbihState.postPrayerPreset())
-                            continue
-                        }
-                        val phrase = obj.optString("phraseAr").trim()
-                        if (phrase.isNotEmpty()) {
-                            val stepsArr = obj.optJSONArray("sequenceSteps")
-                            val steps = if (stepsArr != null) {
-                                buildList {
-                                    for (s in 0 until stepsArr.length()) {
-                                        val sObj = stepsArr.getJSONObject(s)
-                                        add(
-                                            TasbihStep(
-                                                phraseAr = sObj.getString("phraseAr"),
-                                                shortLabelAr = sObj.optString("shortLabelAr", ""),
-                                                count = sObj.getInt("count").coerceAtLeast(1)
-                                            )
+        return runCatching { parseTasbihState(JSONObject(json), today) }
+            .getOrDefault(TasbihState(todayLogicalDate = today))
+    }
+
+    private fun parseTasbihState(root: JSONObject, today: String): TasbihState {
+        val arr = root.optJSONArray("presets")
+        val decodedPresets = if (arr != null && arr.length() > 0) {
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val id = obj.getString("id")
+                    if (id == TasbihState.POST_PRAYER_SEQUENCE_ID) {
+                        add(TasbihState.postPrayerPreset())
+                        continue
+                    }
+                    val phrase = obj.optString("phraseAr").trim()
+                    if (phrase.isNotEmpty()) {
+                        val stepsArr = obj.optJSONArray("sequenceSteps")
+                        val steps = if (stepsArr != null) {
+                            buildList {
+                                for (s in 0 until stepsArr.length()) {
+                                    val sObj = stepsArr.getJSONObject(s)
+                                    add(
+                                        TasbihStep(
+                                            phraseAr = sObj.getString("phraseAr"),
+                                            shortLabelAr = sObj.optString("shortLabelAr", ""),
+                                            count = sObj.getInt("count").coerceAtLeast(1)
                                         )
-                                    }
+                                    )
                                 }
-                            } else emptyList()
-                            add(
-                                TasbihPreset(
-                                    id = id,
-                                    phraseAr = phrase,
-                                    subtitleAr = obj.optString("subtitleAr", ""),
-                                    targetCount = obj.optInt("targetCount", 33).coerceIn(0, 100_000),
-                                    isCustom = obj.optBoolean("isCustom", false),
-                                    sequenceSteps = steps
-                                )
+                            }
+                        } else emptyList()
+                        add(
+                            TasbihPreset(
+                                id = id,
+                                phraseAr = phrase,
+                                subtitleAr = obj.optString("subtitleAr", ""),
+                                targetCount = obj.optInt("targetCount", 33).coerceIn(0, 100_000),
+                                isCustom = obj.optBoolean("isCustom", false),
+                                sequenceSteps = steps
                             )
-                        }
+                        )
                     }
                 }
-            } else {
-                TasbihState.defaultPresets()
-            }.let { list ->
-                val unique = list.distinctBy { it.id }
-                if (unique.any { it.id == TasbihState.POST_PRAYER_SEQUENCE_ID }) {
-                    unique
-                } else {
-                    listOf(TasbihState.postPrayerPreset()) + unique
-                }
             }
+        } else {
+            TasbihState.defaultPresets()
+        }.let { list ->
+            val unique = list.distinctBy { it.id }
+            if (unique.any { it.id == TasbihState.POST_PRAYER_SEQUENCE_ID }) {
+                unique
+            } else {
+                listOf(TasbihState.postPrayerPreset()) + unique
+            }
+        }
 
-            val storedDate = root.optString("todayLogicalDate", "")
-            val storedTodayCount = if (storedDate == today) root.optInt("todayCount", 0).coerceAtLeast(0) else 0
-            val selectedId = root.optString("selectedPresetId", decodedPresets.first().id)
-            val resolvedSelected = if (decodedPresets.any { it.id == selectedId }) selectedId else decodedPresets.first().id
+        val storedDate = root.optString("todayLogicalDate", "")
+        val selectedId = root.optString("selectedPresetId", decodedPresets.first().id)
+        val resolvedSelected = if (decodedPresets.any { it.id == selectedId }) selectedId else decodedPresets.first().id
 
-            TasbihState(
-                presets = decodedPresets,
-                selectedPresetId = resolvedSelected,
-                currentCount = root.optInt("currentCount", 0).coerceAtLeast(0),
-                completedRounds = root.optInt("completedRounds", 0).coerceAtLeast(0),
-                todayCount = storedTodayCount,
-                totalAllTimeCount = root.optLong("totalAllTimeCount", 0L).coerceAtLeast(0L),
-                todayLogicalDate = today,
-                hapticEnabled = root.optBoolean("hapticEnabled", true)
-            )
-        }.getOrDefault(TasbihState(todayLogicalDate = today))
+        val rawState = TasbihState(
+            presets = decodedPresets,
+            selectedPresetId = resolvedSelected,
+            currentCount = root.optInt("currentCount", 0).coerceAtLeast(0),
+            completedRounds = root.optInt("completedRounds", 0).coerceAtLeast(0),
+            todayCount = root.optInt("todayCount", 0).coerceAtLeast(0),
+            totalAllTimeCount = root.optLong("totalAllTimeCount", 0L).coerceAtLeast(0L),
+            todayLogicalDate = storedDate,
+            hapticEnabled = root.optBoolean("hapticEnabled", true)
+        )
+        return TasbihEngine.normalizeForToday(rawState, today)
     }
 }

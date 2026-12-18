@@ -323,4 +323,149 @@ class ExampleUnitTest {
         assertEquals(1, SessionTracker.estimatedMinutesRemaining(items, mapOf("w1" to 0), alreadyMarkedComplete = false))
         assertEquals(0, SessionTracker.estimatedMinutesRemaining(items, emptyMap(), alreadyMarkedComplete = true))
     }
+
+    @Test
+    fun `tasbih resets current count rounds and today count on new logical day while keeping all time total and presets`() {
+        val day1 = "2026-12-14"
+        val day2 = "2026-12-15"
+        var state = com.ns.adhkari.logic.TasbihEngine.onAddCustomPreset(
+            state = com.ns.adhkari.model.TasbihState(todayLogicalDate = day1, hapticEnabled = false),
+            phraseAr = "أستغفر الله",
+            subtitleAr = "مخصص",
+            targetCount = 33
+        )
+        val customId = state.selectedPresetId
+        // Complete 1 full round (33) plus 5 into the next round -> 38 total
+        repeat(38) {
+            state = com.ns.adhkari.logic.TasbihEngine.onTap(state, day1).updatedState
+        }
+        assertEquals(5, state.currentCount)
+        assertEquals(1, state.completedRounds)
+        assertEquals(38, state.todayCount)
+        assertEquals(38L, state.totalAllTimeCount)
+
+        // Same logical day preserves counts
+        val sameDay = com.ns.adhkari.logic.TasbihEngine.normalizeForToday(state, day1)
+        assertEquals(state, sameDay)
+
+        // Next logical day resets daily counter, rounds, and todayCount while keeping total & settings
+        val reset = com.ns.adhkari.logic.TasbihEngine.normalizeForToday(state, day2)
+        assertEquals(0, reset.currentCount)
+        assertEquals(0, reset.completedRounds)
+        assertEquals(0, reset.todayCount)
+        assertEquals(38L, reset.totalAllTimeCount)
+        assertEquals(customId, reset.selectedPresetId)
+        assertTrue(reset.presets.any { it.id == customId })
+        assertFalse(reset.hapticEnabled)
+        assertEquals(day2, reset.todayLogicalDate)
+
+        // Undo on a new day cannot subtract from yesterday's all-time total
+        val afterUndo = com.ns.adhkari.logic.TasbihEngine.onUndo(state, day2)
+        assertEquals(0, afterUndo.currentCount)
+        assertEquals(0, afterUndo.completedRounds)
+        assertEquals(38L, afterUndo.totalAllTimeCount)
+
+        // First tap on a new day starts fresh at 1/0/1 and increments all-time total
+        val firstTap = com.ns.adhkari.logic.TasbihEngine.onTap(state, day2).updatedState
+        assertEquals(1, firstTap.currentCount)
+        assertEquals(0, firstTap.completedRounds)
+        assertEquals(1, firstTap.todayCount)
+        assertEquals(39L, firstTap.totalAllTimeCount)
+    }
+
+    @Test
+    fun `overlay locked retry backoff grows and caps at 30 minutes`() {
+        assertEquals(5L * 60_000L, com.ns.adhkari.notifications.OverlayPopupQueueManager.computeLockedRetryDelayMs(0))
+        assertEquals(10L * 60_000L, com.ns.adhkari.notifications.OverlayPopupQueueManager.computeLockedRetryDelayMs(1))
+        assertEquals(20L * 60_000L, com.ns.adhkari.notifications.OverlayPopupQueueManager.computeLockedRetryDelayMs(2))
+        assertEquals(30L * 60_000L, com.ns.adhkari.notifications.OverlayPopupQueueManager.computeLockedRetryDelayMs(3))
+        assertEquals(30L * 60_000L, com.ns.adhkari.notifications.OverlayPopupQueueManager.computeLockedRetryDelayMs(99))
+    }
+
+    @Test
+    fun `streak preserves count across one day grace period and resets after two missed days`() {
+        val today = "2026-12-14"
+        val emptyProgress = DailySessionProgress(logicalDate = today)
+
+        // 1 missed day (gapDays == 2): still within grace window -> count stays visible and increments on completion
+        val graceState = StreakState(currentStreak = 4, bestStreak = 6, lastActiveLogicalDate = "2026-12-12")
+        assertEquals(4, StreakEngine.effectiveStreakCount(graceState, today))
+        val graceOutcome = StreakEngine.onSessionCompleted(
+            streakState = graceState,
+            progress = emptyProgress,
+            period = AdhkarPeriod.MORNING,
+            rule = StreakRule.ONE_SESSION,
+            todayLogicalDate = today
+        )
+        assertTrue(graceOutcome.streakIncremented)
+        assertEquals(5, graceOutcome.updatedStreak.currentStreak)
+        assertEquals(6, graceOutcome.updatedStreak.bestStreak)
+
+        // 2 missed days (gapDays == 3): grace expired -> effective count drops to 0 and restarts at 1
+        val expiredState = StreakState(currentStreak = 4, bestStreak = 6, lastActiveLogicalDate = "2026-12-11")
+        assertEquals(0, StreakEngine.effectiveStreakCount(expiredState, today))
+        val expiredOutcome = StreakEngine.onSessionCompleted(
+            streakState = expiredState,
+            progress = emptyProgress,
+            period = AdhkarPeriod.MORNING,
+            rule = StreakRule.ONE_SESSION,
+            todayLogicalDate = today
+        )
+        assertTrue(expiredOutcome.streakIncremented)
+        assertEquals(1, expiredOutcome.updatedStreak.currentStreak)
+        assertEquals(6, expiredOutcome.updatedStreak.bestStreak)
+
+        // Backward clock jump (today earlier than lastActive): streak is preserved without resetting or incrementing
+        val futureState = StreakState(currentStreak = 4, bestStreak = 6, lastActiveLogicalDate = "2026-12-16")
+        assertEquals(4, StreakEngine.effectiveStreakCount(futureState, today))
+        val backwardOutcome = StreakEngine.onSessionCompleted(
+            streakState = futureState,
+            progress = emptyProgress,
+            period = AdhkarPeriod.MORNING,
+            rule = StreakRule.ONE_SESSION,
+            todayLogicalDate = today
+        )
+        assertFalse(backwardOutcome.streakIncremented)
+        assertEquals(futureState, backwardOutcome.updatedStreak)
+        assertEquals(futureState, StreakEngine.onQuickRecoveryCompleted(futureState, today))
+    }
+
+    @Test
+    fun `hourly random trigger normalizes invalid inverted active window`() {
+        val earlyMorning = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 14, 5, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val normalizedInverted = com.ns.adhkari.notifications.NotificationScheduler.nextHourlyTriggerMillis(
+            intervalMinutes = 60,
+            startHour = 22,
+            endHour = 8,
+            nowMillis = earlyMorning
+        )
+        val invertedResult = Calendar.getInstance().apply { timeInMillis = normalizedInverted }
+        assertEquals(14, invertedResult.get(Calendar.DAY_OF_MONTH))
+        assertEquals(8, invertedResult.get(Calendar.HOUR_OF_DAY))
+        assertEquals(0, invertedResult.get(Calendar.MINUTE))
+
+        val normalizedEqual = com.ns.adhkari.notifications.NotificationScheduler.nextHourlyTriggerMillis(
+            intervalMinutes = 60,
+            startHour = 12,
+            endHour = 12,
+            nowMillis = earlyMorning
+        )
+        val equalResult = Calendar.getInstance().apply { timeInMillis = normalizedEqual }
+        assertEquals(8, equalResult.get(Calendar.HOUR_OF_DAY))
+        assertEquals(0, equalResult.get(Calendar.MINUTE))
+
+        // Clamped out-of-range bounds (-5..30 -> 0..24) behave as 24h mode
+        val clamped24h = com.ns.adhkari.notifications.NotificationScheduler.nextHourlyTriggerMillis(
+            intervalMinutes = 60,
+            startHour = -5,
+            endHour = 30,
+            nowMillis = earlyMorning
+        )
+        val clampedResult = Calendar.getInstance().apply { timeInMillis = clamped24h }
+        assertEquals(6, clampedResult.get(Calendar.HOUR_OF_DAY))
+        assertEquals(30, clampedResult.get(Calendar.MINUTE))
+    }
 }

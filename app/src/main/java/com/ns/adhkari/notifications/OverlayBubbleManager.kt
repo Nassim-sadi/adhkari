@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -20,6 +21,8 @@ import android.widget.TextView
 import androidx.core.content.res.ResourcesCompat
 import com.ns.adhkari.R
 import com.ns.adhkari.model.ArabicFontChoice
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 /**
@@ -28,12 +31,30 @@ import kotlin.math.abs
  */
 object OverlayBubbleManager {
 
+    private const val TAG = "OverlayBubbleManager"
     private const val AUTO_DISMISS_MS = 25_000L
     private val mainHandler = Handler(Looper.getMainLooper())
     private var currentView: View? = null
     private var autoDismissRunnable: Runnable? = null
 
-    @SuppressLint("RtlHardcoded")
+    /**
+     * Suspends until the overlay view has actually been added on the main thread, returning true
+     * only when [WindowManager.addView] succeeds without throwing. Prefer this from background
+     * BroadcastReceivers so the process is not frozen before the view is attached.
+     */
+    suspend fun showBubbleAsync(
+        context: Context,
+        text: String,
+        fontChoice: ArabicFontChoice = ArabicFontChoice.AMIRI
+    ): Boolean {
+        val appContext = context.applicationContext
+        if (!PermissionHealthHelper.canDrawOverlays(appContext)) return false
+        val typeface = loadArabicTypeface(appContext, fontChoice)
+        return withContext(Dispatchers.Main.immediate) {
+            showBubbleOnMain(appContext, text, typeface)
+        }
+    }
+
     fun showBubble(
         context: Context,
         text: String,
@@ -41,17 +62,29 @@ object OverlayBubbleManager {
     ): Boolean {
         val appContext = context.applicationContext
         if (!PermissionHealthHelper.canDrawOverlays(appContext)) return false
+        val typeface = loadArabicTypeface(appContext, fontChoice)
+        return if (Looper.myLooper() == Looper.getMainLooper()) {
+            showBubbleOnMain(appContext, text, typeface)
+        } else {
+            mainHandler.post { showBubbleOnMain(appContext, text, typeface) }
+        }
+    }
 
-        val runOnMain = Runnable {
-            runCatching {
-                dismissImmediate(appContext)
-                val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-                val density = appContext.resources.displayMetrics.density
-                fun dp(value: Int): Int = (value * density).toInt()
+    @SuppressLint("RtlHardcoded")
+    private fun showBubbleOnMain(
+        appContext: Context,
+        text: String,
+        typeface: Typeface?
+    ): Boolean {
+        if (!PermissionHealthHelper.canDrawOverlays(appContext)) return false
+        return runCatching {
+            dismissImmediate(appContext)
+            val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val density = appContext.resources.displayMetrics.density
+            fun dp(value: Int): Int = (value * density).toInt()
 
-                val isVerse = text.contains("﴿")
-                val badgeText = if (isVerse) "آية وتدبّر" else "ذِكر عابر"
-                val typeface = loadArabicTypeface(appContext, fontChoice)
+            val isVerse = text.contains("﴿")
+            val badgeText = if (isVerse) "آية وتدبّر" else "ذِكر عابر"
 
                 val container = LinearLayout(appContext).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -154,20 +187,26 @@ object OverlayBubbleManager {
                 }
 
                 attachDragAndClickToDismiss(appContext, wm, container, layoutParams)
+                container.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                    val metrics = appContext.resources.displayMetrics
+                    val maxX = (metrics.widthPixels - v.width).coerceAtLeast(0)
+                    val maxY = (metrics.heightPixels - v.height).coerceAtLeast(0)
+                    val clampedX = layoutParams.x.coerceIn(0, maxX)
+                    val clampedY = layoutParams.y.coerceIn(0, maxY)
+                    if (clampedX != layoutParams.x || clampedY != layoutParams.y) {
+                        layoutParams.x = clampedX
+                        layoutParams.y = clampedY
+                        runCatching { wm.updateViewLayout(v, layoutParams) }
+                    }
+                }
                 wm.addView(container, layoutParams)
                 currentView = container
-                val dismissTask = Runnable { dismissImmediate(appContext) }
-                autoDismissRunnable = dismissTask
-                mainHandler.postDelayed(dismissTask, AUTO_DISMISS_MS)
-            }
+            scheduleAutoDismiss(appContext)
+            true
+        }.getOrElse { error ->
+            Log.w(TAG, "Failed to display overlay bubble", error)
+            false
         }
-
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            runOnMain.run()
-        } else {
-            mainHandler.post(runOnMain)
-        }
-        return true
     }
 
     fun dismiss(context: Context) {
@@ -179,9 +218,21 @@ object OverlayBubbleManager {
         }
     }
 
-    private fun dismissImmediate(context: Context) {
+    private fun pauseAutoDismiss() {
         autoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
         autoDismissRunnable = null
+    }
+
+    private fun scheduleAutoDismiss(context: Context) {
+        pauseAutoDismiss()
+        if (currentView == null) return
+        val dismissTask = Runnable { dismissImmediate(context) }
+        autoDismissRunnable = dismissTask
+        mainHandler.postDelayed(dismissTask, AUTO_DISMISS_MS)
+    }
+
+    private fun dismissImmediate(context: Context) {
+        pauseAutoDismiss()
         val view = currentView ?: return
         currentView = null
         runCatching {
@@ -206,6 +257,7 @@ object OverlayBubbleManager {
         view.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    pauseAutoDismiss()
                     initialX = params.x
                     initialY = params.y
                     touchStartX = event.rawX
@@ -232,12 +284,15 @@ object OverlayBubbleManager {
                 MotionEvent.ACTION_UP -> {
                     if (!isDragging) {
                         dismissImmediate(context)
+                    } else {
+                        scheduleAutoDismiss(context)
                     }
                     isDragging = false
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     isDragging = false
+                    scheduleAutoDismiss(context)
                     true
                 }
                 else -> false

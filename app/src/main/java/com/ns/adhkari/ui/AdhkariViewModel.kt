@@ -39,6 +39,7 @@ import com.ns.adhkari.model.ThemeChoice
 import com.ns.adhkari.notifications.AdhkariNotifications
 import com.ns.adhkari.notifications.NotificationScheduler
 import com.ns.adhkari.notifications.OverlayBubbleManager
+import com.ns.adhkari.notifications.OverlayPopupQueueManager
 import com.ns.adhkari.notifications.PermissionHealthHelper
 import com.ns.adhkari.notifications.PermissionHealthState
 import com.ns.adhkari.widget.AdhkariWidget
@@ -233,7 +234,13 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                     startupSideEffectsScheduled = true
                     launch {
                         AdhkariNotifications.ensureChannels(appContext)
-                        val latest = _uiState.value
+                        var latest = _uiState.value
+                        if (!health.overlayAllowed && latest.reminderConfig.overlayBubbleEnabled) {
+                            val reconciled = storage.updateReminderConfig { it.copy(overlayBubbleEnabled = false) }
+                            OverlayPopupQueueManager.clearPending(appContext)
+                            _uiState.update { it.copy(reminderConfig = reconciled) }
+                            latest = _uiState.value
+                        }
                         NotificationScheduler.syncAllAlarms(appContext, latest.reminderConfig, latest.progress)
                         AdhkariWidget.requestUpdate(appContext)
                     }
@@ -317,6 +324,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                 updateReminders { it.copy(overlayBubbleEnabled = true, hourlyRandomEnabled = true) }
             } else if (!health.overlayAllowed && _uiState.value.reminderConfig.overlayBubbleEnabled) {
                 updateReminders { it.copy(overlayBubbleEnabled = false) }
+                OverlayPopupQueueManager.clearPending(appContext)
             }
         }
     }
@@ -439,7 +447,9 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                         AdhkariNotifications.cancelSessionNotification(appContext, period)
                         snoozesToCancel.forEach { NotificationScheduler.cancelSnoozeAlarm(appContext, it) }
                         reminderWriteMutex.withLock {
-                            storage.saveReminderConfig(_uiState.value.reminderConfig)
+                            storage.updateReminderConfig { cfg ->
+                                cfg.copy(activeSnoozes = cfg.activeSnoozes.filterNot { it.period == period })
+                            }
                         }
                         scheduleAlarmSync(immediate = true)
                     }
@@ -718,7 +728,9 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             try {
                 reminderWriteMutex.withLock {
                     replacedSnoozes.forEach { NotificationScheduler.cancelSnoozeAlarm(appContext, it) }
-                    storage.saveReminderConfig(_uiState.value.reminderConfig)
+                    storage.updateReminderConfig { cfg ->
+                        cfg.copy(activeSnoozes = cfg.activeSnoozes.filterNot { it.period == period } + entry)
+                    }
                     NotificationScheduler.scheduleSnoozeAlarm(appContext, entry)
                 }
                 _snackbarEvents.emit(feedbackMsg)
@@ -740,7 +752,9 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             try {
                 reminderWriteMutex.withLock {
                     NotificationScheduler.cancelSnoozeAlarm(appContext, snooze)
-                    storage.saveReminderConfig(_uiState.value.reminderConfig)
+                    storage.updateReminderConfig { cfg ->
+                        cfg.copy(activeSnoozes = cfg.activeSnoozes.filterNot { it.id == snooze.id })
+                    }
                 }
                 _snackbarEvents.emit("تم إلغاء الغفوة")
             } finally {
@@ -751,13 +765,24 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
 
     // Reminder Management
     fun addReminderSlot(isMorning: Boolean, hour: Int, minute: Int) {
+        val currentSlots = _uiState.value.reminderConfig.let { if (isMorning) it.morningSlots else it.eveningSlots }
+        if (currentSlots.size >= NotificationScheduler.MAX_SLOTS_PER_GROUP) {
+            viewModelScope.launch {
+                _snackbarEvents.emit("الحد الأقصى ${NotificationScheduler.MAX_SLOTS_PER_GROUP} تنبيهاً في هذه المجموعة")
+            }
+            return
+        }
+        val slot = ReminderSlot(
+            id = "${if (isMorning) "m" else "e"}_${UUID.randomUUID().toString().take(6)}",
+            hour = hour.coerceIn(0, 23),
+            minute = minute.coerceIn(0, 59),
+            enabled = true
+        )
         updateReminders { cfg ->
-            val slot = ReminderSlot(
-                id = "${if (isMorning) "m" else "e"}_${UUID.randomUUID().toString().take(6)}",
-                hour = hour,
-                minute = minute,
-                enabled = true
-            )
+            val existing = if (isMorning) cfg.morningSlots else cfg.eveningSlots
+            if (existing.size >= NotificationScheduler.MAX_SLOTS_PER_GROUP || existing.any { it.id == slot.id }) {
+                return@updateReminders cfg
+            }
             if (isMorning) {
                 cfg.copy(morningSlots = (cfg.morningSlots + slot).sortedBy { it.hour * 60 + it.minute })
             } else {
@@ -813,13 +838,24 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun addMiniSlot(hour: Int, minute: Int) {
+        if (_uiState.value.reminderConfig.miniReminderSlots.size >= NotificationScheduler.MAX_SLOTS_PER_GROUP) {
+            viewModelScope.launch {
+                _snackbarEvents.emit("الحد الأقصى ${NotificationScheduler.MAX_SLOTS_PER_GROUP} تنبيهاً في هذه المجموعة")
+            }
+            return
+        }
+        val slot = ReminderSlot(
+            id = "d_${UUID.randomUUID().toString().take(6)}",
+            hour = hour.coerceIn(0, 23),
+            minute = minute.coerceIn(0, 59),
+            enabled = true
+        )
         updateReminders { cfg ->
-            val slot = ReminderSlot(
-                id = "d_${UUID.randomUUID().toString().take(6)}",
-                hour = hour,
-                minute = minute,
-                enabled = true
-            )
+            if (cfg.miniReminderSlots.size >= NotificationScheduler.MAX_SLOTS_PER_GROUP ||
+                cfg.miniReminderSlots.any { it.id == slot.id }
+            ) {
+                return@updateReminders cfg
+            }
             cfg.copy(miniReminderSlots = (cfg.miniReminderSlots + slot).sortedBy { it.hour * 60 + it.minute })
         }
     }
@@ -855,7 +891,10 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setHourlyWindow(startHour: Int, endHour: Int) {
-        updateReminders { it.copy(hourlyStartHour = startHour, hourlyEndHour = endHour) }
+        val safeStart = startHour.coerceIn(0, 23)
+        val safeEnd = endHour.coerceIn(1, 24)
+        if (safeEnd <= safeStart) return
+        updateReminders { it.copy(hourlyStartHour = safeStart, hourlyEndHour = safeEnd) }
     }
 
     /**
@@ -866,6 +905,9 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             pendingEnableOverlayAfterGrant = false
             OverlayBubbleManager.dismiss(appContext)
             updateReminders { it.copy(overlayBubbleEnabled = false) }
+            viewModelScope.launch(Dispatchers.IO) {
+                OverlayPopupQueueManager.clearPending(appContext)
+            }
             return true
         }
         return if (PermissionHealthHelper.canDrawOverlays(appContext)) {
@@ -888,7 +930,14 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             if (miniList.isNotEmpty()) {
                 val nextIdx = storage.nextMiniDhikrIndex(miniList.size)
                 val chosen = miniList[nextIdx]
-                OverlayBubbleManager.showBubble(appContext, chosen, _uiState.value.settings.fontChoice)
+                val shown = OverlayBubbleManager.showBubbleAsync(
+                    appContext,
+                    chosen,
+                    _uiState.value.settings.fontChoice
+                )
+                if (!shown) {
+                    _snackbarEvents.emit("تعذر عرض الفقاعة؛ تحقق من إذن الظهور فوق التطبيقات وإعدادات النوافذ المنبثقة")
+                }
             }
         }
         return true
@@ -927,7 +976,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 reminderWriteMutex.withLock {
-                    storage.saveReminderConfig(_uiState.value.reminderConfig)
+                    storage.updateReminderConfig(transform)
                 }
                 scheduleAlarmSync()
             } finally {
@@ -977,10 +1026,19 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                 tasbihWriteMutex.withLock {
                     storage.importBackupJson(raw).getOrThrow()
                 }
-                val config = storage.getReminderConfigSnapshot()
+                var config = storage.getReminderConfigSnapshot()
+                if (config.overlayBubbleEnabled && !PermissionHealthHelper.canDrawOverlays(appContext)) {
+                    config = storage.updateReminderConfig { it.copy(overlayBubbleEnabled = false) }
+                    OverlayPopupQueueManager.clearPending(appContext)
+                }
                 val progress = storage.getProgressSnapshot()
-                NotificationScheduler.syncAllAlarms(appContext, config, progress)
-                AdhkariWidget.requestUpdate(appContext)
+                NotificationScheduler.syncAllAlarms(
+                    context = appContext,
+                    config = config,
+                    progress = progress,
+                    forceRescheduleHourly = true
+                )
+                AdhkariWidget.requestUpdate(appContext, immediate = true)
             }.onSuccess {
                 _snackbarEvents.emit("تمت استعادة النسخة الاحتياطية بنجاح")
             }.onFailure {
@@ -1038,7 +1096,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             if (!immediate) {
                 delay(450)
             }
-            AdhkariWidget.requestUpdate(appContext)
+            AdhkariWidget.requestUpdate(appContext, immediate = immediate)
         }
     }
 
@@ -1218,11 +1276,12 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     private fun playChimeIfEnabled() {
         if (!_uiState.value.settings.completionChime) return
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                val toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 55)
-                toneGen.startTone(ToneGenerator.TONE_PROP_ACK, 260)
+            val toneGen = runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 55) }.getOrNull() ?: return@launch
+            try {
+                runCatching { toneGen.startTone(ToneGenerator.TONE_PROP_ACK, 260) }
                 delay(350)
-                toneGen.release()
+            } finally {
+                runCatching { toneGen.release() }
             }
         }
     }
