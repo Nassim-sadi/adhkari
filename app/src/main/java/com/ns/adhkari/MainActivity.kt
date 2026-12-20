@@ -55,6 +55,7 @@ import com.ns.adhkari.model.AdhkarPeriod
 import com.ns.adhkari.model.AppSettings
 import com.ns.adhkari.model.DailySessionProgress
 import com.ns.adhkari.model.ReminderConfig
+import com.ns.adhkari.model.SalatType
 import com.ns.adhkari.model.ThemeChoice
 import com.ns.adhkari.notifications.AdhkariNotifications
 import com.ns.adhkari.notifications.OverlayPopupQueueManager
@@ -68,6 +69,7 @@ import com.ns.adhkari.ui.components.OnboardingOverlay
 import com.ns.adhkari.ui.screens.HomeScreen
 import com.ns.adhkari.ui.screens.MisbahaHomeCard
 import com.ns.adhkari.ui.screens.MisbahaScreen
+import com.ns.adhkari.ui.screens.PostPrayerSelectorScreen
 import com.ns.adhkari.ui.screens.ReaderScreen
 import com.ns.adhkari.ui.screens.RemindersScreen
 import com.ns.adhkari.ui.screens.SettingsScreen
@@ -80,6 +82,7 @@ import kotlin.math.abs
 
 object AdhkariRoutes {
     const val MAIN = "main"
+    const val POST_PRAYER = "post_prayer"
     const val READER = "reader/{mode}"
 
     fun readerRoute(mode: String): String = "reader/$mode"
@@ -346,8 +349,12 @@ private fun MainContent(
                 }
                 val onOpenCategory: (AdhkarCategory) -> Unit = remember(navController, viewModel) {
                     { category ->
-                        viewModel.startCategorySession(category)
-                        navController.navigate(AdhkariRoutes.readerRoute("cat_${category.key}"))
+                        if (category == AdhkarCategory.POST_PRAYER) {
+                            navController.navigate(AdhkariRoutes.POST_PRAYER)
+                        } else {
+                            viewModel.startCategorySession(category)
+                            navController.navigate(AdhkariRoutes.readerRoute("cat_${category.key}"))
+                        }
                     }
                 }
                 val onOpenRecovery: () -> Unit = remember(navController, viewModel) {
@@ -501,29 +508,67 @@ private fun MainContent(
                 }
             }
 
+            composable(route = AdhkariRoutes.POST_PRAYER) {
+                val salatCountsFlow = remember(viewModel) {
+                    viewModel.uiState.map { s ->
+                        s.salatItems.mapValues { it.value.size }
+                    }.distinctUntilChanged()
+                }
+                val salatCounts by salatCountsFlow.collectAsStateWithLifecycle(
+                    initialValue = remember(viewModel) {
+                        viewModel.uiState.value.salatItems.mapValues { it.value.size }
+                    }
+                )
+                val onSelectSalat: (SalatType) -> Unit = remember(navController, viewModel) {
+                    { salat ->
+                        viewModel.startSalatSession(salat)
+                        navController.navigate(AdhkariRoutes.readerRoute("salat_${salat.key}"))
+                    }
+                }
+                val onBackFromSalat = remember<() -> Unit>(navController) {
+                    { navController.popBackStack() }
+                }
+                PostPrayerSelectorScreen(
+                    salatCounts = salatCounts,
+                    onSelectSalat = onSelectSalat,
+                    onBack = onBackFromSalat
+                )
+            }
+
             composable(
                 route = AdhkariRoutes.READER,
                 arguments = listOf(navArgument("mode") { type = NavType.StringType })
             ) { backStackEntry ->
                 val mode = backStackEntry.arguments?.getString("mode") ?: AdhkarPeriod.MORNING.key
                 val isRecovery = mode == "recovery"
+                val salat = remember(mode) {
+                    if (mode.startsWith("salat_")) {
+                        SalatType.fromKey(mode.removePrefix("salat_"))
+                    } else null
+                }
                 val category = remember(mode) {
                     if (mode.startsWith("cat_")) {
                         AdhkarCategory.fromKey(mode.removePrefix("cat_"))
                     } else null
                 }
-                val period = remember(mode, isRecovery, category) {
-                    if (isRecovery || category != null) null else AdhkarPeriod.fromKey(mode)
+                val period = remember(mode, isRecovery, salat, category) {
+                    if (isRecovery || salat != null || category != null) null else AdhkarPeriod.fromKey(mode)
                 }
 
-                val readerStateFlow = remember(viewModel, isRecovery, category, period) {
+                val readerStateFlow = remember(viewModel, isRecovery, salat, category, period) {
                     viewModel.uiState.map { s ->
-                        readerSlice(s, isRecovery = isRecovery, category = category, period = period)
+                        readerSlice(s, isRecovery = isRecovery, salat = salat, category = category, period = period)
                     }.distinctUntilChanged()
                 }
                 val readerState by readerStateFlow.collectAsStateWithLifecycle(
-                    initialValue = remember(viewModel, isRecovery, category, period) {
-                        readerSlice(viewModel.uiState.value, isRecovery = isRecovery, category = category, period = period)
+                    initialValue = remember(viewModel, isRecovery, salat, category, period) {
+                        readerSlice(
+                            viewModel.uiState.value,
+                            isRecovery = isRecovery,
+                            salat = salat,
+                            category = category,
+                            period = period
+                        )
                     }
                 )
 
@@ -536,34 +581,38 @@ private fun MainContent(
                         navController.popBackStack(AdhkariRoutes.MAIN, inclusive = false)
                     }
                 }
-                val onTapItem: (com.ns.adhkari.model.DhikrItem) -> Unit = remember(viewModel, isRecovery, category, period) {
+                val onTapItem: (com.ns.adhkari.model.DhikrItem) -> Unit = remember(viewModel, isRecovery, salat, category, period) {
                     { item ->
                         when {
                             isRecovery -> viewModel.tapRecoveryDhikr(item)
+                            salat != null -> viewModel.tapSalatDhikr(salat, item)
                             category != null -> viewModel.tapCategoryDhikr(category, item)
                             period != null -> viewModel.tapDhikr(period, item)
                         }
                     }
                 }
-                val onMarkItemDone: (com.ns.adhkari.model.DhikrItem) -> Unit = remember(viewModel, category, period) {
+                val onMarkItemDone: (com.ns.adhkari.model.DhikrItem) -> Unit = remember(viewModel, salat, category, period) {
                     { item ->
                         when {
+                            salat != null -> viewModel.markSalatDhikrDone(salat, item)
                             category != null -> viewModel.markCategoryDhikrDone(category, item)
                             period != null -> viewModel.markDhikrDone(period, item)
                         }
                     }
                 }
-                val onMarkRemainingDone: () -> Unit = remember(viewModel, category, period) {
+                val onMarkRemainingDone: () -> Unit = remember(viewModel, salat, category, period) {
                     {
                         when {
+                            salat != null -> viewModel.markSalatRemainingDone(salat)
                             category != null -> viewModel.markCategoryRemainingDone(category)
                             period != null -> viewModel.markRemainingDone(period)
                         }
                     }
                 }
-                val onResetSession: () -> Unit = remember(viewModel, category, period) {
+                val onResetSession: () -> Unit = remember(viewModel, salat, category, period) {
                     {
                         when {
+                            salat != null -> viewModel.resetSalatSession(salat)
                             category != null -> viewModel.resetCategorySession(category)
                             period != null -> viewModel.resetSession(period)
                         }
@@ -579,6 +628,7 @@ private fun MainContent(
                     uiState = readerState,
                     period = period,
                     category = category,
+                    salat = salat,
                     isRecoveryMode = isRecovery,
                     activeCelebration = activeCelebration,
                     onDismissCelebration = onDismissCelebration,
@@ -700,6 +750,7 @@ private fun settingsSlice(s: AdhkariUiState): AdhkariUiState = AdhkariUiState(
 private fun readerSlice(
     s: AdhkariUiState,
     isRecovery: Boolean,
+    salat: SalatType?,
     category: AdhkarCategory?,
     period: AdhkarPeriod?
 ): AdhkariUiState = when {
@@ -708,6 +759,14 @@ private fun readerSlice(
         logicalDate = "",
         recoveryItems = s.recoveryItems,
         recoveryRemaining = s.recoveryRemaining,
+        settings = s.settings,
+        progress = DailySessionProgress("")
+    )
+    salat != null -> AdhkariUiState(
+        isLoading = false,
+        logicalDate = "",
+        salatItems = s.salatItems,
+        salatRemaining = if (s.activeSalat == salat) s.salatRemaining else emptyMap(),
         settings = s.settings,
         progress = DailySessionProgress("")
     )

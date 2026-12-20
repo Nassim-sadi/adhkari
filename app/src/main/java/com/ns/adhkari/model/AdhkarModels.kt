@@ -26,6 +26,49 @@ enum class AdhkarCategory(val key: String, val titleAr: String, val subtitleAr: 
     }
 }
 
+enum class SalatType(
+    val key: String,
+    val titleAr: String,
+    val subtitleAr: String,
+    val hasExtraAdhkar: Boolean
+) {
+    FAJR(
+        key = "fajr",
+        titleAr = "صلاة الفجر",
+        subtitleAr = "التهليل 10× • المعوذات 3× • دعاء العلم النافع",
+        hasExtraAdhkar = true
+    ),
+    DHUHR(
+        key = "dhuhr",
+        titleAr = "صلاة الظهر",
+        subtitleAr = "الأذكار المسنونة عقب السلام • المعوذات 1×",
+        hasExtraAdhkar = false
+    ),
+    ASR(
+        key = "asr",
+        titleAr = "صلاة العصر",
+        subtitleAr = "الأذكار المسنونة عقب السلام • المعوذات 1×",
+        hasExtraAdhkar = false
+    ),
+    MAGHRIB(
+        key = "maghrib",
+        titleAr = "صلاة المغرب",
+        subtitleAr = "التهليل 10× • المعوذات 3 مرات",
+        hasExtraAdhkar = true
+    ),
+    ISHA(
+        key = "isha",
+        titleAr = "صلاة العشاء",
+        subtitleAr = "الأذكار المسنونة عقب السلام • المعوذات 1×",
+        hasExtraAdhkar = false
+    );
+
+    companion object {
+        fun fromKey(key: String?): SalatType? =
+            entries.firstOrNull { it.key == key }
+    }
+}
+
 enum class SessionStatus(val labelAr: String) {
     PENDING("لم تبدأ"),
     IN_PROGRESS("قيد القراءة"),

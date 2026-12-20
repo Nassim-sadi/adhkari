@@ -527,6 +527,10 @@ private fun SessionActionCard(
                         }
                     }
 
+                    val snooze15 = remember(onSnoozeMinutes) { { onSnoozeMinutes(15) } }
+                    val snooze30 = remember(onSnoozeMinutes) { { onSnoozeMinutes(30) } }
+                    val snooze60 = remember(onSnoozeMinutes) { { onSnoozeMinutes(60) } }
+
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -540,9 +544,9 @@ private fun SessionActionCard(
                                 .size(18.dp)
                                 .align(Alignment.CenterVertically)
                         )
-                        QuickSnoozeChip(label = "+15د", onClick = { onSnoozeMinutes(15) })
-                        QuickSnoozeChip(label = "+30د", onClick = { onSnoozeMinutes(30) })
-                        QuickSnoozeChip(label = "+1س", onClick = { onSnoozeMinutes(60) })
+                        QuickSnoozeChip(label = "+15د", onClick = snooze15)
+                        QuickSnoozeChip(label = "+30د", onClick = snooze30)
+                        QuickSnoozeChip(label = "+1س", onClick = snooze60)
                         QuickSnoozeChip(label = "اختر وقتاً", onClick = onOpenTimePicker)
                     }
                 }
@@ -741,7 +745,7 @@ private fun CategoryRow(
                             )
                         }
                         Text(
-                            text = "$count أذكار",
+                            text = if (category == AdhkarCategory.POST_PRAYER) "5 صلوات" else "$count أذكار",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

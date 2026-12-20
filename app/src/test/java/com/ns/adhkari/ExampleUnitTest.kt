@@ -140,6 +140,95 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun `quranic adhkar include numbered verse markers and clear separation`() {
+        val candidates = listOf(
+            java.io.File("src/main/assets/data/adhkar.json"),
+            java.io.File("app/src/main/assets/data/adhkar.json")
+        )
+        val jsonFile = candidates.first { it.exists() }
+        val dataset = com.ns.adhkari.data.AdhkarRepository.parseDataset(jsonFile.readText())
+
+        assertTrue(dataset.items.none { it.arabic.contains('\u06DD') || it.arabicPlain.contains('\u06DD') })
+        assertTrue(dataset.miniAdhkar.none { it.contains('\u06DD') })
+
+        val byId = dataset.items.associateBy { it.id }
+        val expectedMarkers = mapOf(
+            "ayat_al_kursi" to listOf("﴿٢٥٥﴾"),
+            "sleep_ayat_al_kursi" to listOf("﴿٢٥٥﴾"),
+            "prayer_ayat_al_kursi" to listOf("﴿٢٥٥﴾"),
+            "duas_rabbana_atina" to listOf("﴿٢٠١﴾"),
+            "al_ikhlas" to listOf("﴿١﴾", "﴿٢﴾", "﴿٣﴾", "﴿٤﴾"),
+            "al_falaq" to listOf("﴿١﴾", "﴿٢﴾", "﴿٣﴾", "﴿٤﴾", "﴿٥﴾"),
+            "an_nas" to listOf("﴿١﴾", "﴿٢﴾", "﴿٣﴾", "﴿٤﴾", "﴿٥﴾", "﴿٦﴾"),
+            "sleep_amana_rasul" to listOf("﴿٢٨٥﴾", "﴿٢٨٦﴾")
+        )
+        expectedMarkers.forEach { (id, markers) ->
+            val item = byId.getValue(id)
+            markers.forEach { marker ->
+                assertTrue("$id arabic missing $marker", item.arabic.contains(marker))
+                assertTrue("$id arabicPlain missing $marker", item.arabicPlain.contains(marker))
+            }
+        }
+        val amana = byId.getValue("sleep_amana_rasul")
+        assertTrue(amana.arabic.contains("﴿٢٨٥﴾\n"))
+        assertTrue(amana.arabicPlain.contains("﴿٢٨٥﴾\n"))
+        listOf("ayat_al_kursi", "sleep_ayat_al_kursi", "prayer_ayat_al_kursi").forEach { id ->
+            val kurs = byId.getValue(id)
+            assertTrue("$id arabic should split clauses into lines", kurs.arabic.split('\n').size >= 4)
+            assertTrue("$id arabicPlain should split clauses into lines", kurs.arabicPlain.split('\n').size >= 4)
+            assertTrue("$id arabicPlain should include bullet separators", kurs.arabicPlain.contains("•"))
+        }
+        val postPrayer = dataset.items.filter { it.period == com.ns.adhkari.model.AdhkarCategory.POST_PRAYER.key }
+        assertEquals(8, postPrayer.size)
+        assertTrue(postPrayer.any { it.id == "prayer_ayat_al_kursi" })
+        assertTrue(dataset.miniAdhkar.any { it.contains("(٥)") && it.contains("(٦)") })
+        assertTrue(dataset.miniAdhkar.any { it.contains("(٢)") && it.contains("(٣)") })
+    }
+
+    @Test
+    fun `post prayer salat selector builds accurate sunnah adhkar per prayer`() {
+        val candidates = listOf(
+            java.io.File("src/main/assets/data/adhkar.json"),
+            java.io.File("app/src/main/assets/data/adhkar.json")
+        )
+        val dataset = com.ns.adhkari.data.AdhkarRepository.parseDataset(candidates.first { it.exists() }.readText())
+
+        val fajr = com.ns.adhkari.data.AdhkarRepository.itemsForSalat(dataset, com.ns.adhkari.model.SalatType.FAJR)
+        val dhuhr = com.ns.adhkari.data.AdhkarRepository.itemsForSalat(dataset, com.ns.adhkari.model.SalatType.DHUHR)
+        val asr = com.ns.adhkari.data.AdhkarRepository.itemsForSalat(dataset, com.ns.adhkari.model.SalatType.ASR)
+        val maghrib = com.ns.adhkari.data.AdhkarRepository.itemsForSalat(dataset, com.ns.adhkari.model.SalatType.MAGHRIB)
+        val isha = com.ns.adhkari.data.AdhkarRepository.itemsForSalat(dataset, com.ns.adhkari.model.SalatType.ISHA)
+
+        assertEquals(13, fajr.size)
+        assertEquals(12, maghrib.size)
+        assertEquals(11, dhuhr.size)
+        assertEquals(11, asr.size)
+        assertEquals(11, isha.size)
+
+        // Unique IDs in every list
+        listOf(fajr, dhuhr, asr, maghrib, isha).forEach { list ->
+            assertEquals(list.size, list.map { it.id }.distinct().size)
+        }
+
+        // Fajr & Maghrib include 10x Tahlil with yuhyi wa yumit and 3x Mu'awwidhat
+        assertTrue(fajr.any { it.id == "prayer_tahlil_yuhyi_10" && it.targetCount == 10 })
+        assertTrue(maghrib.any { it.id == "prayer_tahlil_yuhyi_10" && it.targetCount == 10 })
+        assertEquals(3, fajr.first { it.id.endsWith("al_ikhlas") }.targetCount)
+        assertEquals(3, maghrib.first { it.id.endsWith("al_falaq") }.targetCount)
+        assertTrue(fajr.any { it.id == "prayer_fajr_ilman_nafian" })
+        assertFalse(maghrib.any { it.id == "prayer_fajr_ilman_nafian" })
+
+        // Dhuhr, Asr, Isha exclude 10x yuhyi/yumit and Fajr dua, and use 1x Mu'awwidhat
+        listOf(dhuhr, asr, isha).forEach { list ->
+            assertFalse(list.any { it.id == "prayer_tahlil_yuhyi_10" })
+            assertFalse(list.any { it.id == "prayer_fajr_ilman_nafian" })
+            assertEquals(1, list.first { it.id.endsWith("al_ikhlas") }.targetCount)
+            assertEquals(1, list.first { it.id.endsWith("al_falaq") }.targetCount)
+            assertEquals(1, list.first { it.id.endsWith("an_nas") }.targetCount)
+        }
+    }
+
+    @Test
     fun `hourly random trigger respects active window and 24h mode`() {
         val insideWindow = Calendar.getInstance().apply {
             set(2026, Calendar.DECEMBER, 14, 10, 15, 0)

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -37,10 +38,7 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -75,11 +73,14 @@ import com.ns.adhkari.model.StreakRule
 import com.ns.adhkari.model.ThemeChoice
 import com.ns.adhkari.notifications.PermissionHealthHelper
 import com.ns.adhkari.ui.AdhkariUiState
-import com.ns.adhkari.ui.components.AdhkariSectionCard
+import com.ns.adhkari.ui.components.AdhkariCardSlice
+import com.ns.adhkari.ui.components.CardSlicePosition
 import com.ns.adhkari.ui.theme.AdhkariThemeTokens
 import com.ns.adhkari.ui.theme.toFontFamily
 import java.util.Locale
 import kotlin.math.roundToInt
+
+private val BackupMimeTypes = arrayOf("application/json", "*/*")
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -107,6 +108,9 @@ fun SettingsScreen(
     val settings = uiState.settings
     val health = uiState.permissionHealth
 
+    var draftFontSize by remember(settings.fontSizeSp) { mutableFloatStateOf(settings.fontSizeSp) }
+    var draftLineHeight by remember(settings.lineHeightMultiplier) { mutableFloatStateOf(settings.lineHeightMultiplier) }
+
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
@@ -121,6 +125,38 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) onImportBackup(uri)
+    }
+
+    val onFontSizeValueChange = remember { { value: Float -> draftFontSize = value } }
+    val onFontSizeFinished = remember(onFontSizeChange) { { onFontSizeChange(draftFontSize) } }
+    val onLineHeightValueChange = remember { { value: Float -> draftLineHeight = value } }
+    val onLineHeightFinished = remember(onLineHeightChange) { { onLineHeightChange(draftLineHeight) } }
+
+    val onNotificationsTileClick = remember(health.notificationsGranted, notifPermLauncher, context) {
+        {
+            if (!health.notificationsGranted &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            ) {
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                PermissionHealthHelper.openNotificationSettings(context)
+            }
+        }
+    }
+    val onExactAlarmTileClick = remember(context) {
+        { PermissionHealthHelper.openExactAlarmSettings(context) }
+    }
+    val onBatteryTileClick = remember(context) {
+        { PermissionHealthHelper.openBatterySettings(context) }
+    }
+    val onOverlayTileClick = remember(context) {
+        { PermissionHealthHelper.openOverlayPermissionSettings(context) }
+    }
+    val onExportClick = remember(exportBackupLauncher) {
+        { exportBackupLauncher.launch("adhkari_backup.json") }
+    }
+    val onImportClick = remember(importBackupLauncher) {
+        { importBackupLauncher.launch(BackupMimeTypes) }
     }
 
     Scaffold(
@@ -165,70 +201,263 @@ fun SettingsScreen(
                     end = 16.dp,
                     bottom = 28.dp + bottomNavReserve + navBarBottom
                 ),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.Top
             ) {
-                // Typography & Live Arabic Preview (isolated slider state prevents full-list recomposition)
-                item(key = "typography_section", contentType = "settings_section") {
-                    TypographySettingsSection(
-                        fontChoice = settings.fontChoice,
-                        fontSizeSp = settings.fontSizeSp,
-                        lineHeightMultiplier = settings.lineHeightMultiplier,
-                        showTashkeel = settings.showTashkeel,
-                        showReferences = settings.showReferences,
-                        onFontChange = onFontChange,
-                        onFontSizeChange = onFontSizeChange,
-                        onLineHeightChange = onLineHeightChange,
-                        onShowTashkeelChange = onShowTashkeelChange,
-                        onShowReferencesChange = onShowReferencesChange
-                    )
+                // Typography Section (split into lightweight LazyColumn slices)
+                item(key = "typo_header", contentType = "section_header_chips") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.TOP,
+                        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "الخط والقراءة",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "نوع الخط العربي",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ArabicFontChoice.entries.forEach { font ->
+                                val onSelectFont = remember(font, onFontChange) {
+                                    { onFontChange(font) }
+                                }
+                                FilterChip(
+                                    selected = settings.fontChoice == font,
+                                    onClick = onSelectFont,
+                                    label = { Text(font.displayNameAr) },
+                                    modifier = Modifier.testTag("font_chip_${font.id}")
+                                )
+                            }
+                        }
+                    }
                 }
 
-            // Behavior & Streak Rule
-            item(key = "behavior_section", contentType = "settings_section") {
-                SettingsSectionCard(title = "السلوك والتفاعل") {
-                    SettingsSwitchRow(
-                        title = "النقر في أي مكان بالبطاقة للعد",
-                        subtitle = "عند إيقافه يتم العد من زر الدائرة فقط",
-                        checked = settings.tapAnywhereToCount,
-                        onCheckedChange = onTapAnywhereChange
-                    )
-                    SettingsSwitchRow(
-                        title = "الانتقال التلقائي بعد الإتمام",
-                        subtitle = "التمرير للذكر التالي تلقائياً فور انتهاء العداد",
-                        checked = settings.autoAdvanceOnComplete,
-                        onCheckedChange = onAutoAdvanceChange
-                    )
-                    SettingsSwitchRow(
-                        title = "اهتزاز خفيف عند العد",
-                        subtitle = "استجابة لمسية لطيفة مع كل تسبيحة",
-                        checked = settings.hapticOnTap,
-                        onCheckedChange = onHapticChange
-                    )
-                    SettingsSwitchRow(
-                        title = "تنبيه صوتي عند إتمام الجلسة",
-                        subtitle = "نغمة هادئة عند الوصول إلى 100%",
-                        checked = settings.completionChime,
-                        onCheckedChange = onChimeChange
-                    )
+                item(key = "typo_preview", contentType = "typo_preview") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.MIDDLE,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            val sampleText = if (settings.showTashkeel) {
+                                "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ"
+                            } else {
+                                "سبحان الله وبحمده، سبحان الله العظيم"
+                            }
+                            Text(
+                                text = sampleText,
+                                fontFamily = settings.fontChoice.toFontFamily(),
+                                fontSize = draftFontSize.sp,
+                                lineHeight = (draftFontSize * draftLineHeight).sp,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                item(key = "typo_font_size", contentType = "slider_row") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.MIDDLE,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("حجم الخط", style = MaterialTheme.typography.bodyLarge)
+                            Text("${draftFontSize.roundToInt()}", fontWeight = FontWeight.Bold)
+                        }
+                        Slider(
+                            value = draftFontSize,
+                            onValueChange = onFontSizeValueChange,
+                            onValueChangeFinished = onFontSizeFinished,
+                            valueRange = 16f..34f,
+                            steps = 8
+                        )
+                    }
+                }
 
-                    Text(
-                        text = "قاعدة احتساب السلسلة اليومية",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    StreakRule.entries.forEach { rule ->
+                item(key = "typo_line_height", contentType = "slider_row") {
+                    val lineHeightLabel = remember(draftLineHeight) {
+                        String.format(Locale.US, "%.2fx", draftLineHeight)
+                    }
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.MIDDLE,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("تباعد الأسطر", style = MaterialTheme.typography.bodyLarge)
+                            Text(lineHeightLabel, fontWeight = FontWeight.Bold)
+                        }
+                        Slider(
+                            value = draftLineHeight,
+                            onValueChange = onLineHeightValueChange,
+                            onValueChangeFinished = onLineHeightFinished,
+                            valueRange = 1.35f..2.25f,
+                            steps = 8
+                        )
+                    }
+                }
+
+                item(key = "typo_tashkeel", contentType = "switch_row") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.MIDDLE,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        SettingsSwitchRow(
+                            title = "إظهار التشكيل",
+                            subtitle = "عرض الحركات والتشكيل الكامل على نصوص الأذكار",
+                            checked = settings.showTashkeel,
+                            onCheckedChange = onShowTashkeelChange
+                        )
+                    }
+                }
+
+                item(key = "typo_references", contentType = "switch_row") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.BOTTOM,
+                        contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 14.dp),
+                        bottomSpacing = 16.dp
+                    ) {
+                        SettingsSwitchRow(
+                            title = "إظهار المصدر والفضل",
+                            subtitle = "عرض تخريج الحديث وفضل الذكر أسفل كل بطاقة",
+                            checked = settings.showReferences,
+                            onCheckedChange = onShowReferencesChange
+                        )
+                    }
+                }
+
+                // Behavior & Streak Rule
+                item(key = "behavior_header", contentType = "section_header") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.TOP,
+                        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 6.dp)
+                    ) {
+                        Text(
+                            text = "السلوك والتفاعل",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                item(key = "behavior_tap_anywhere", contentType = "switch_row") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.MIDDLE,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        SettingsSwitchRow(
+                            title = "النقر في أي مكان بالبطاقة للعد",
+                            subtitle = "عند إيقافه يتم العد من زر الدائرة فقط",
+                            checked = settings.tapAnywhereToCount,
+                            onCheckedChange = onTapAnywhereChange
+                        )
+                    }
+                }
+
+                item(key = "behavior_auto_advance", contentType = "switch_row") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.MIDDLE,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        SettingsSwitchRow(
+                            title = "الانتقال التلقائي بعد الإتمام",
+                            subtitle = "التمرير للذكر التالي تلقائياً فور انتهاء العداد",
+                            checked = settings.autoAdvanceOnComplete,
+                            onCheckedChange = onAutoAdvanceChange
+                        )
+                    }
+                }
+
+                item(key = "behavior_haptic", contentType = "switch_row") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.MIDDLE,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        SettingsSwitchRow(
+                            title = "اهتزاز خفيف عند العد",
+                            subtitle = "استجابة لمسية لطيفة مع كل تسبيحة",
+                            checked = settings.hapticOnTap,
+                            onCheckedChange = onHapticChange
+                        )
+                    }
+                }
+
+                item(key = "behavior_chime", contentType = "switch_row") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.MIDDLE,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        SettingsSwitchRow(
+                            title = "تنبيه صوتي عند إتمام الجلسة",
+                            subtitle = "نغمة هادئة عند الوصول إلى 100%",
+                            checked = settings.completionChime,
+                            onCheckedChange = onChimeChange
+                        )
+                    }
+                }
+
+                item(key = "behavior_streak_header", contentType = "section_subheader") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.MIDDLE,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                        Text(
+                            text = "قاعدة احتساب السلسلة اليومية",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                }
+
+                itemsIndexed(
+                    items = StreakRule.entries,
+                    key = { _, rule -> "streak_rule_${rule.name}" },
+                    contentType = { _, _ -> "radio_row" }
+                ) { index, rule ->
+                    val isLast = index == StreakRule.entries.lastIndex
+                    val onSelectRule = remember(rule, onStreakRuleChange) {
+                        { onStreakRuleChange(rule) }
+                    }
+                    AdhkariCardSlice(
+                        position = if (isLast) CardSlicePosition.BOTTOM else CardSlicePosition.MIDDLE,
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            top = 4.dp,
+                            end = 16.dp,
+                            bottom = if (isLast) 14.dp else 4.dp
+                        ),
+                        bottomSpacing = if (isLast) 16.dp else 0.dp
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable { onStreakRuleChange(rule) }
+                                .clickable(onClick = onSelectRule)
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(
                                 selected = settings.streakRule == rule,
-                                onClick = { onStreakRuleChange(rule) }
+                                onClick = onSelectRule
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Column {
@@ -242,264 +471,194 @@ fun SettingsScreen(
                         }
                     }
                 }
-            }
 
-            // Appearance (Light / Dark / Pure OLED Black)
-            item(key = "appearance_section", contentType = "settings_section") {
-                SettingsSectionCard(title = "المظهر") {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                // Appearance (Light / Dark / Pure OLED Black)
+                item(key = "appearance_section", contentType = "section_header_chips") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.SINGLE,
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        bottomSpacing = 16.dp
                     ) {
-                        ThemeChoice.entries.forEach { theme ->
-                            FilterChip(
-                                selected = settings.themeChoice == theme,
-                                onClick = { onThemeChange(theme) },
-                                label = { Text(theme.displayNameAr) },
-                                modifier = Modifier.testTag("theme_chip_${theme.id}")
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Android System & Permissions Health Check
-            item(key = "health_section", contentType = "settings_section") {
-                SettingsSectionCard(title = "فحص صحة النظام والأذونات") {
-                    Text(
-                        text = "تحقق من إعدادات أندرويد لضمان وصول التذكيرات في وقتها الدقيق حتى في وضع السكون.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    PermissionHealthTile(
-                        icon = Icons.Outlined.Notifications,
-                        title = "إذن الإشعارات",
-                        subtitle = if (health.notificationsGranted) {
-                            "مفعّل — تصل التنبيهات بشكل طبيعي"
-                        } else {
-                            "معطّل — اضغط للسماح بالإشعارات"
-                        },
-                        isHealthy = health.notificationsGranted,
-                        onClick = {
-                            if (!health.notificationsGranted &&
-                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                            ) {
-                                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                PermissionHealthHelper.openNotificationSettings(context)
+                        Text(
+                            text = "المظهر",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ThemeChoice.entries.forEach { theme ->
+                                val onSelectTheme = remember(theme, onThemeChange) {
+                                    { onThemeChange(theme) }
+                                }
+                                FilterChip(
+                                    selected = settings.themeChoice == theme,
+                                    onClick = onSelectTheme,
+                                    label = { Text(theme.displayNameAr) },
+                                    modifier = Modifier.testTag("theme_chip_${theme.id}")
+                                )
                             }
-                        },
-                        testTag = "health_notifications_tile"
-                    )
-
-                    PermissionHealthTile(
-                        icon = Icons.Outlined.Alarm,
-                        title = "المنبهات الدقيقة",
-                        subtitle = if (health.exactAlarmsAllowed) {
-                            "مفعّل — دقة تامة لمواعيد الصباح والمساء"
-                        } else {
-                            "غير مفعّل — قد تتأخر التنبيهات قليلاً"
-                        },
-                        isHealthy = health.exactAlarmsAllowed,
-                        onClick = { PermissionHealthHelper.openExactAlarmSettings(context) },
-                        testTag = "health_exact_alarm_tile"
-                    )
-
-                    PermissionHealthTile(
-                        icon = Icons.Outlined.BatterySaver,
-                        title = "استثناء توفير البطارية",
-                        subtitle = if (health.batteryUnrestricted) {
-                            "غير مقيد — يعمل بشكل موثوق في الخلفية"
-                        } else {
-                            "مقيّد — يُنصح باختيار (غير مقيد) للتطبيق"
-                        },
-                        isHealthy = health.batteryUnrestricted,
-                        onClick = { PermissionHealthHelper.openBatterySettings(context) },
-                        testTag = "health_battery_tile"
-                    )
-
-                    PermissionHealthTile(
-                        icon = Icons.Outlined.Notifications,
-                        title = "الظهور فوق التطبيقات (فقاعات الذكر)",
-                        subtitle = if (health.overlayAllowed) {
-                            "مفعّل — يمكن عرض فقاعة الذكر العائمة فوق التطبيقات"
-                        } else {
-                            "اختياري — اضغط للسماح بعرض فقاعات الذكر العائمة"
-                        },
-                        isHealthy = health.overlayAllowed,
-                        onClick = { PermissionHealthHelper.openOverlayPermissionSettings(context) },
-                        testTag = "health_overlay_tile"
-                    )
-                }
-            }
-
-            // Local Backup & Restore (Zero-Permission SAF)
-            item(key = "backup_section", contentType = "settings_section") {
-                SettingsSectionCard(title = "النسخ الاحتياطي والاستعادة") {
-                    Text(
-                        text = "احفظ نسخة محلية من سلسلتك اليومية وأذكار المسبحة المخصصة وإعداداتك لاستعادتها على أي جهاز.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = { exportBackupLauncher.launch("adhkari_backup.json") },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("export_backup_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Upload,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("تصدير نسخة")
                         }
-                        OutlinedButton(
-                            onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("import_backup_button")
+                    }
+                }
+
+                // Android System & Permissions Health Check
+                item(key = "health_header", contentType = "section_header") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.TOP,
+                        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "فحص صحة النظام والأذونات",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "تحقق من إعدادات أندرويد لضمان وصول التذكيرات في وقتها الدقيق حتى في وضع السكون.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                item(key = "health_notifications", contentType = "health_tile") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.MIDDLE,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp)
+                    ) {
+                        PermissionHealthTile(
+                            icon = Icons.Outlined.Notifications,
+                            title = "إذن الإشعارات",
+                            subtitle = if (health.notificationsGranted) {
+                                "مفعّل — تصل التنبيهات بشكل طبيعي"
+                            } else {
+                                "معطّل — اضغط للسماح بالإشعارات"
+                            },
+                            isHealthy = health.notificationsGranted,
+                            onClick = onNotificationsTileClick,
+                            testTag = "health_notifications_tile"
+                        )
+                    }
+                }
+
+                item(key = "health_exact_alarm", contentType = "health_tile") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.MIDDLE,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp)
+                    ) {
+                        PermissionHealthTile(
+                            icon = Icons.Outlined.Alarm,
+                            title = "المنبهات الدقيقة",
+                            subtitle = if (health.exactAlarmsAllowed) {
+                                "مفعّل — دقة تامة لمواعيد الصباح والمساء"
+                            } else {
+                                "غير مفعّل — قد تتأخر التنبيهات قليلاً"
+                            },
+                            isHealthy = health.exactAlarmsAllowed,
+                            onClick = onExactAlarmTileClick,
+                            testTag = "health_exact_alarm_tile"
+                        )
+                    }
+                }
+
+                item(key = "health_battery", contentType = "health_tile") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.MIDDLE,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp)
+                    ) {
+                        PermissionHealthTile(
+                            icon = Icons.Outlined.BatterySaver,
+                            title = "استثناء توفير البطارية",
+                            subtitle = if (health.batteryUnrestricted) {
+                                "غير مقيد — يعمل بشكل موثوق في الخلفية"
+                            } else {
+                                "مقيّد — يُنصح باختيار (غير مقيد) للتطبيق"
+                            },
+                            isHealthy = health.batteryUnrestricted,
+                            onClick = onBatteryTileClick,
+                            testTag = "health_battery_tile"
+                        )
+                    }
+                }
+
+                item(key = "health_overlay", contentType = "health_tile") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.BOTTOM,
+                        contentPadding = PaddingValues(start = 16.dp, top = 5.dp, end = 16.dp, bottom = 16.dp),
+                        bottomSpacing = 16.dp
+                    ) {
+                        PermissionHealthTile(
+                            icon = Icons.Outlined.Notifications,
+                            title = "الظهور فوق التطبيقات (فقاعات الذكر)",
+                            subtitle = if (health.overlayAllowed) {
+                                "مفعّل — يمكن عرض فقاعة الذكر العائمة فوق التطبيقات"
+                            } else {
+                                "اختياري — اضغط للسماح بعرض فقاعات الذكر العائمة"
+                            },
+                            isHealthy = health.overlayAllowed,
+                            onClick = onOverlayTileClick,
+                            testTag = "health_overlay_tile"
+                        )
+                    }
+                }
+
+                // Local Backup & Restore (Zero-Permission SAF)
+                item(key = "backup_section", contentType = "backup_section") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.SINGLE,
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "النسخ الاحتياطي والاستعادة",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "احفظ نسخة محلية من سلسلتك اليومية وأذكار المسبحة المخصصة وإعداداتك لاستعادتها على أي جهاز.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Download,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("استعادة")
+                            Button(
+                                onClick = onExportClick,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("export_backup_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Upload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("تصدير نسخة")
+                            }
+                            OutlinedButton(
+                                onClick = onImportClick,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("import_backup_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("استعادة")
+                            }
                         }
                     }
                 }
             }
-
-            }
         }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun TypographySettingsSection(
-    fontChoice: ArabicFontChoice,
-    fontSizeSp: Float,
-    lineHeightMultiplier: Float,
-    showTashkeel: Boolean,
-    showReferences: Boolean,
-    onFontChange: (ArabicFontChoice) -> Unit,
-    onFontSizeChange: (Float) -> Unit,
-    onLineHeightChange: (Float) -> Unit,
-    onShowTashkeelChange: (Boolean) -> Unit,
-    onShowReferencesChange: (Boolean) -> Unit
-) {
-    var draftFontSize by remember(fontSizeSp) { mutableFloatStateOf(fontSizeSp) }
-    var draftLineHeight by remember(lineHeightMultiplier) { mutableFloatStateOf(lineHeightMultiplier) }
-
-    SettingsSectionCard(title = "الخط والقراءة") {
-        Text(
-            text = "نوع الخط العربي",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            ArabicFontChoice.entries.forEach { font ->
-                FilterChip(
-                    selected = fontChoice == font,
-                    onClick = { onFontChange(font) },
-                    label = { Text(font.displayNameAr) },
-                    modifier = Modifier.testTag("font_chip_${font.id}")
-                )
-            }
-        }
-
-        // Live Arabic Preview Box
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            val sampleText = if (showTashkeel) {
-                "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ"
-            } else {
-                "سبحان الله وبحمده، سبحان الله العظيم"
-            }
-            Text(
-                text = sampleText,
-                fontFamily = fontChoice.toFontFamily(),
-                fontSize = draftFontSize.sp,
-                lineHeight = (draftFontSize * draftLineHeight).sp,
-                modifier = Modifier.padding(16.dp)
-            )
-        }
-
-        Column {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("حجم الخط", style = MaterialTheme.typography.bodyLarge)
-                Text("${draftFontSize.roundToInt()}", fontWeight = FontWeight.Bold)
-            }
-            Slider(
-                value = draftFontSize,
-                onValueChange = { draftFontSize = it },
-                onValueChangeFinished = { onFontSizeChange(draftFontSize) },
-                valueRange = 16f..34f,
-                steps = 8
-            )
-        }
-
-        Column {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("تباعد الأسطر", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    String.format(Locale.US, "%.2fx", draftLineHeight),
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Slider(
-                value = draftLineHeight,
-                onValueChange = { draftLineHeight = it },
-                onValueChangeFinished = { onLineHeightChange(draftLineHeight) },
-                valueRange = 1.35f..2.25f,
-                steps = 8
-            )
-        }
-
-        SettingsSwitchRow(
-            title = "إظهار التشكيل",
-            subtitle = "عرض الحركات والتشكيل الكامل على نصوص الأذكار",
-            checked = showTashkeel,
-            onCheckedChange = onShowTashkeelChange
-        )
-        SettingsSwitchRow(
-            title = "إظهار المصدر والفضل",
-            subtitle = "عرض تخريج الحديث وفضل الذكر أسفل كل بطاقة",
-            checked = showReferences,
-            onCheckedChange = onShowReferencesChange
-        )
-    }
-}
-
-@Composable
-private fun SettingsSectionCard(
-    title: String,
-    content: @Composable () -> Unit
-) {
-    AdhkariSectionCard(title = title) {
-        content()
     }
 }
 

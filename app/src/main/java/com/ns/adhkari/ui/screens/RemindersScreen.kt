@@ -4,14 +4,6 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -68,7 +61,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,6 +79,8 @@ import com.ns.adhkari.model.SnoozeEntry
 import com.ns.adhkari.notifications.NotificationScheduler
 import com.ns.adhkari.notifications.PermissionHealthHelper
 import com.ns.adhkari.ui.AdhkariUiState
+import com.ns.adhkari.ui.components.AdhkariCardSlice
+import com.ns.adhkari.ui.components.CardSlicePosition
 import com.ns.adhkari.ui.theme.AdhkariThemeTokens
 import com.ns.adhkari.ui.theme.tabularNumbers
 import java.util.Calendar
@@ -99,6 +93,13 @@ private sealed interface SlotDialogRequest {
     data class EditSlot(val isMorning: Boolean, val slot: ReminderSlot) : SlotDialogRequest
     data class EditMini(val slot: ReminderSlot) : SlotDialogRequest
 }
+
+private val HOURLY_INTERVAL_OPTIONS = listOf(
+    30 to "كل 30 د",
+    60 to "كل ساعة",
+    120 to "كل ساعتين",
+    180 to "كل 3 ساعات"
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -137,6 +138,44 @@ fun RemindersScreen(
         onPermissionResult()
     }
 
+    val openAddMorning = remember { { dialogRequest = SlotDialogRequest.AddMorning() } }
+    val openAddEvening = remember { { dialogRequest = SlotDialogRequest.AddEvening() } }
+    val openAddMini = remember { { dialogRequest = SlotDialogRequest.AddMini() } }
+    val openOverlayDialog = remember { { showOverlayPermissionDialog = true } }
+    val openExactAlarmSettings = remember(context) {
+        { PermissionHealthHelper.openExactAlarmSettings(context) }
+    }
+    val openBatterySettings = remember(context) {
+        { PermissionHealthHelper.openBatterySettings(context) }
+    }
+    val requestNotificationsPermission = remember(context, notificationPermLauncher) {
+        {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                PermissionHealthHelper.openNotificationSettings(context)
+            }
+        }
+    }
+    val onOverlayBubbleCheckedChange = remember(onToggleOverlayBubble) {
+        { checked: Boolean ->
+            val applied = onToggleOverlayBubble(checked)
+            if (!applied) {
+                showOverlayPermissionDialog = true
+            }
+        }
+    }
+    val onTestBubbleClick = remember(onTestFloatingBubble) {
+        {
+            val launched = onTestFloatingBubble()
+            if (!launched) {
+                showOverlayPermissionDialog = true
+            }
+        }
+    }
+    val onSelectDayWindow = remember(onHourlyWindowChange) { { onHourlyWindowChange(8, 22) } }
+    val onSelectFullDayWindow = remember(onHourlyWindowChange) { { onHourlyWindowChange(0, 24) } }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -169,6 +208,35 @@ fun RemindersScreen(
                 .padding(top = innerPadding.calculateTopPadding())
         ) {
             val tokens = AdhkariThemeTokens.colors
+            val cfg = uiState.reminderConfig
+            val permHealth = uiState.permissionHealth
+            val overlayAllowed = permHealth.overlayAllowed
+            val needsCorePerms = !permHealth.notificationsGranted || !permHealth.exactAlarmsAllowed
+            val needsBatteryForOverlay = cfg.overlayBubbleEnabled && !permHealth.batteryUnrestricted
+
+            val onTestMorningNotifClick = remember(permHealth.notificationsGranted, notificationPermLauncher, onTestNotification) {
+                {
+                    if (!permHealth.notificationsGranted &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    ) {
+                        notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        onTestNotification(AdhkarPeriod.MORNING)
+                    }
+                }
+            }
+            val onTestMiniNotifClick = remember(permHealth.notificationsGranted, notificationPermLauncher, onTestMiniNotification) {
+                {
+                    if (!permHealth.notificationsGranted &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    ) {
+                        notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        onTestMiniNotification()
+                    }
+                }
+            }
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -180,165 +248,242 @@ fun RemindersScreen(
                     end = 16.dp,
                     bottom = 28.dp + bottomNavReserve + navBarBottom
                 ),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.Top
             ) {
-                val needsCorePerms = !uiState.permissionHealth.notificationsGranted || !uiState.permissionHealth.exactAlarmsAllowed
-                val needsBatteryForOverlay = uiState.reminderConfig.overlayBubbleEnabled && !uiState.permissionHealth.batteryUnrestricted
                 if (needsCorePerms || needsBatteryForOverlay) {
                     item(key = "perm_warning", contentType = "perm_warning") {
-                        Card(
-                            shape = MaterialTheme.shapes.medium,
-                            colors = CardDefaults.cardColors(
-                                containerColor = tokens.warningContainer
-                            ),
-                            border = BorderStroke(1.dp, tokens.warning.copy(alpha = 0.35f)),
-                            modifier = Modifier.animateItem()
-                        ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Box(modifier = Modifier.padding(bottom = 16.dp)) {
+                            Card(
+                                shape = MaterialTheme.shapes.medium,
+                                colors = CardDefaults.cardColors(
+                                    containerColor = tokens.warningContainer
+                                ),
+                                border = BorderStroke(1.dp, tokens.warning.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.WarningAmber,
-                                    contentDescription = null,
-                                    tint = tokens.warning
-                                )
-                                Text(
-                                    text = if (needsCorePerms) {
-                                        "تأكد من تفعيل أذونات التنبيه لضمان دقة المواعيد"
-                                    } else {
-                                        "استثنِ التطبيق من توفير البطارية لضمان ظهور الفقاعة في الخلفية"
-                                    },
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                            }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (!uiState.permissionHealth.notificationsGranted) {
-                                    FilledTonalButton(
-                                        onClick = {
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.WarningAmber,
+                                            contentDescription = null,
+                                            tint = tokens.warning
+                                        )
+                                        Text(
+                                            text = if (needsCorePerms) {
+                                                "تأكد من تفعيل أذونات التنبيه لضمان دقة المواعيد"
                                             } else {
-                                                PermissionHealthHelper.openNotificationSettings(context)
+                                                "استثنِ التطبيق من توفير البطارية لضمان ظهور الفقاعة في الخلفية"
+                                            },
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                    }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (!permHealth.notificationsGranted) {
+                                            FilledTonalButton(
+                                                onClick = requestNotificationsPermission,
+                                                modifier = Modifier.testTag("reminders_enable_notifications_button")
+                                            ) {
+                                                Text("تفعيل الإشعارات")
                                             }
-                                        },
-                                        modifier = Modifier.testTag("reminders_enable_notifications_button")
-                                    ) {
-                                        Text("تفعيل الإشعارات")
-                                    }
-                                }
-                                if (!uiState.permissionHealth.exactAlarmsAllowed) {
-                                    OutlinedButton(
-                                        onClick = { PermissionHealthHelper.openExactAlarmSettings(context) },
-                                        modifier = Modifier.testTag("reminders_exact_alarms_button")
-                                    ) {
-                                        Text("المنبهات الدقيقة")
-                                    }
-                                }
-                                if (needsBatteryForOverlay) {
-                                    OutlinedButton(
-                                        onClick = { PermissionHealthHelper.openBatterySettings(context) },
-                                        modifier = Modifier.testTag("reminders_battery_settings_button")
-                                    ) {
-                                        Text("استثناء البطارية")
+                                        }
+                                        if (!permHealth.exactAlarmsAllowed) {
+                                            OutlinedButton(
+                                                onClick = openExactAlarmSettings,
+                                                modifier = Modifier.testTag("reminders_exact_alarms_button")
+                                            ) {
+                                                Text("المنبهات الدقيقة")
+                                            }
+                                        }
+                                        if (needsBatteryForOverlay) {
+                                            OutlinedButton(
+                                                onClick = openBatterySettings,
+                                                modifier = Modifier.testTag("reminders_battery_settings_button")
+                                            ) {
+                                                Text("استثناء البطارية")
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-                }
 
-            // Morning Slots
-            item(key = "morning_slots", contentType = "slot_group") {
-                ReminderGroupCard(
-                    title = "تنبيهات الصباح",
-                    subtitle = "يمكنك إضافة أكثر من موعد (تذكير أساسي + متابعة)",
-                    icon = Icons.Outlined.WbSunny,
-                    accent = tokens.morning,
-                    accentContainer = tokens.morningContainer,
-                    slots = uiState.reminderConfig.morningSlots,
-                    onToggle = { onToggleSlot(true, it) },
-                    onEdit = { dialogRequest = SlotDialogRequest.EditSlot(true, it) },
-                    onDelete = { onDeleteSlot(true, it) },
-                    onAddClick = { dialogRequest = SlotDialogRequest.AddMorning() },
-                    addButtonTag = "add_morning_slot_button"
-                )
-            }
-
-            // Evening Slots
-            item(key = "evening_slots", contentType = "slot_group") {
-                ReminderGroupCard(
-                    title = "تنبيهات المساء",
-                    subtitle = "مواعيد مرنة لأذكار المساء وحفظ الورد اليومي",
-                    icon = Icons.Outlined.NightsStay,
-                    accent = tokens.evening,
-                    accentContainer = tokens.eveningContainer,
-                    slots = uiState.reminderConfig.eveningSlots,
-                    onToggle = { onToggleSlot(false, it) },
-                    onEdit = { dialogRequest = SlotDialogRequest.EditSlot(false, it) },
-                    onDelete = { onDeleteSlot(false, it) },
-                    onAddClick = { dialogRequest = SlotDialogRequest.AddEvening() },
-                    addButtonTag = "add_evening_slot_button"
-                )
-            }
-
-            // Smart Same-Day Auto-Cancel
-            item(key = "smart_auto_cancel", contentType = "switch_card") {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, tokens.cardBorder)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                // Morning Slots
+                item(key = "morning_header", contentType = "slot_group_header") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.TOP,
+                        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 10.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "إلغاء تلقائي لباقي تنبيهات اليوم عند الإتمام",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "عند إتمامك لأذكار الصباح أو المساء يتم إلغاء تنبيهات المتابعة لنفس اليوم فقط دون المساس بالأيام القادمة.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Switch(
-                            checked = uiState.reminderConfig.smartSameDayAutoCancel,
-                            onCheckedChange = onToggleSmartAutoCancel,
-                            modifier = Modifier.testTag("smart_autocancel_switch")
+                        ReminderGroupHeader(
+                            title = "تنبيهات الصباح",
+                            subtitle = "يمكنك إضافة أكثر من موعد (تذكير أساسي + متابعة)",
+                            icon = Icons.Outlined.WbSunny,
+                            accent = tokens.morning,
+                            accentContainer = tokens.morningContainer
                         )
                     }
                 }
-            }
 
-            // Hourly Random Adhkar
-            item(key = "hourly_random_card", contentType = "hourly_random") {
-                val cfg = uiState.reminderConfig
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, AdhkariThemeTokens.colors.cardBorder)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                items(
+                    items = cfg.morningSlots,
+                    key = { "morning_${it.id}" },
+                    contentType = { "slot_row" }
+                ) { slot ->
+                    val canDelete = cfg.morningSlots.size > 1
+                    val onToggle = remember(slot.id, onToggleSlot) { { onToggleSlot(true, slot.id) } }
+                    val onEdit = remember(slot) { { dialogRequest = SlotDialogRequest.EditSlot(true, slot) } }
+                    val onDelete = remember(slot.id, onDeleteSlot) { { onDeleteSlot(true, slot.id) } }
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.MIDDLE,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp)
+                    ) {
+                        SlotRow(
+                            slot = slot,
+                            canDelete = canDelete,
+                            onToggle = onToggle,
+                            onEdit = onEdit,
+                            onDelete = onDelete
+                        )
+                    }
+                }
+
+                item(key = "morning_add", contentType = "slot_add_button") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.BOTTOM,
+                        contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 16.dp),
+                        bottomSpacing = 16.dp
+                    ) {
+                        OutlinedButton(
+                            onClick = openAddMorning,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("add_morning_slot_button")
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("إضافة موعد جديد")
+                        }
+                    }
+                }
+
+                // Evening Slots
+                item(key = "evening_header", contentType = "slot_group_header") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.TOP,
+                        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 10.dp)
+                    ) {
+                        ReminderGroupHeader(
+                            title = "تنبيهات المساء",
+                            subtitle = "مواعيد مرنة لأذكار المساء وحفظ الورد اليومي",
+                            icon = Icons.Outlined.NightsStay,
+                            accent = tokens.evening,
+                            accentContainer = tokens.eveningContainer
+                        )
+                    }
+                }
+
+                items(
+                    items = cfg.eveningSlots,
+                    key = { "evening_${it.id}" },
+                    contentType = { "slot_row" }
+                ) { slot ->
+                    val canDelete = cfg.eveningSlots.size > 1
+                    val onToggle = remember(slot.id, onToggleSlot) { { onToggleSlot(false, slot.id) } }
+                    val onEdit = remember(slot) { { dialogRequest = SlotDialogRequest.EditSlot(false, slot) } }
+                    val onDelete = remember(slot.id, onDeleteSlot) { { onDeleteSlot(false, slot.id) } }
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.MIDDLE,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp)
+                    ) {
+                        SlotRow(
+                            slot = slot,
+                            canDelete = canDelete,
+                            onToggle = onToggle,
+                            onEdit = onEdit,
+                            onDelete = onDelete
+                        )
+                    }
+                }
+
+                item(key = "evening_add", contentType = "slot_add_button") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.BOTTOM,
+                        contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 16.dp),
+                        bottomSpacing = 16.dp
+                    ) {
+                        OutlinedButton(
+                            onClick = openAddEvening,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("add_evening_slot_button")
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("إضافة موعد جديد")
+                        }
+                    }
+                }
+
+                // Smart Same-Day Auto-Cancel
+                item(key = "smart_auto_cancel", contentType = "switch_card") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.SINGLE,
+                        contentPadding = PaddingValues(16.dp),
+                        bottomSpacing = 16.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "إلغاء تلقائي لباقي تنبيهات اليوم عند الإتمام",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "عند إتمامك لأذكار الصباح أو المساء يتم إلغاء تنبيهات المتابعة لنفس اليوم فقط دون المساس بالأيام القادمة.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Switch(
+                                checked = cfg.smartSameDayAutoCancel,
+                                onCheckedChange = onToggleSmartAutoCancel,
+                                modifier = Modifier.testTag("smart_autocancel_switch")
+                            )
+                        }
+                    }
+                }
+
+                // Hourly Random Adhkar
+                val hourlyEnabled = cfg.hourlyRandomEnabled
+                item(key = "hourly_toggle", contentType = "hourly_toggle") {
+                    AdhkariCardSlice(
+                        position = if (hourlyEnabled) CardSlicePosition.TOP else CardSlicePosition.SINGLE,
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            top = 16.dp,
+                            end = 16.dp,
+                            bottom = if (hourlyEnabled) 12.dp else 16.dp
+                        ),
+                        bottomSpacing = if (hourlyEnabled) 0.dp else 16.dp
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -377,20 +522,22 @@ fun RemindersScreen(
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Switch(
-                                checked = cfg.hourlyRandomEnabled,
+                                checked = hourlyEnabled,
                                 onCheckedChange = onToggleHourlyRandom,
                                 modifier = Modifier.testTag("hourly_random_switch")
                             )
                         }
+                    }
+                }
 
-                        AnimatedVisibility(
-                            visible = cfg.hourlyRandomEnabled,
-                            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
-                            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(150))
+                if (hourlyEnabled) {
+                    item(key = "hourly_interval", contentType = "hourly_chips") {
+                        AdhkariCardSlice(
+                            position = CardSlicePosition.MIDDLE,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                             Text(
                                 text = "التكرار الدوري",
                                 style = MaterialTheme.typography.labelLarge,
@@ -400,21 +547,28 @@ fun RemindersScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                listOf(
-                                    30 to "كل 30 د",
-                                    60 to "كل ساعة",
-                                    120 to "كل ساعتين",
-                                    180 to "كل 3 ساعات"
-                                ).forEach { (minutes, label) ->
+                                HOURLY_INTERVAL_OPTIONS.forEach { (minutes, label) ->
+                                    val onSelectInterval = remember(minutes, onHourlyIntervalChange) {
+                                        { onHourlyIntervalChange(minutes) }
+                                    }
                                     FilterChip(
                                         selected = cfg.hourlyIntervalMinutes == minutes,
-                                        onClick = { onHourlyIntervalChange(minutes) },
+                                        onClick = onSelectInterval,
                                         label = { Text(label) },
                                         modifier = Modifier.testTag("hourly_interval_$minutes")
                                     )
                                 }
                             }
+                        }
+                    }
 
+                    item(key = "hourly_window", contentType = "hourly_chips") {
+                        AdhkariCardSlice(
+                            position = CardSlicePosition.BOTTOM,
+                            contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            bottomSpacing = 16.dp
+                        ) {
                             Text(
                                 text = "ساعات النشاط",
                                 style = MaterialTheme.typography.labelLarge,
@@ -426,31 +580,31 @@ fun RemindersScreen(
                             ) {
                                 FilterChip(
                                     selected = cfg.hourlyStartHour == 8 && cfg.hourlyEndHour == 22,
-                                    onClick = { onHourlyWindowChange(8, 22) },
+                                    onClick = onSelectDayWindow,
                                     label = { Text("نهاراً (08:00 - 22:00)") }
                                 )
                                 FilterChip(
                                     selected = cfg.hourlyStartHour == 0 && cfg.hourlyEndHour >= 24,
-                                    onClick = { onHourlyWindowChange(0, 24) },
+                                    onClick = onSelectFullDayWindow,
                                     label = { Text("طوال اليوم (24 ساعة)") }
                                 )
                             }
                         }
                     }
                 }
-            }
-            }
 
-            // Daytime Mini-Reminders (Custom Fixed Times)
-            item(key = "mini_reminders_card", contentType = "mini_reminders") {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, AdhkariThemeTokens.colors.cardBorder)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                // Daytime Mini-Reminders (Custom Fixed Times)
+                val miniEnabled = cfg.miniRemindersEnabled
+                item(key = "mini_toggle", contentType = "mini_toggle") {
+                    AdhkariCardSlice(
+                        position = if (miniEnabled) CardSlicePosition.TOP else CardSlicePosition.SINGLE,
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            top = 16.dp,
+                            end = 16.dp,
+                            bottom = if (miniEnabled) 12.dp else 16.dp
+                        ),
+                        bottomSpacing = if (miniEnabled) 0.dp else 16.dp
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -470,59 +624,76 @@ fun RemindersScreen(
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Switch(
-                                checked = uiState.reminderConfig.miniRemindersEnabled,
+                                checked = miniEnabled,
                                 onCheckedChange = onToggleMiniReminders,
                                 modifier = Modifier.testTag("mini_reminders_switch")
                             )
                         }
+                    }
+                }
 
-                        AnimatedVisibility(
-                            visible = uiState.reminderConfig.miniRemindersEnabled,
-                            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
-                            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(150))
+                if (miniEnabled) {
+                    item(key = "mini_divider", contentType = "slice_divider") {
+                        AdhkariCardSlice(
+                            position = CardSlicePosition.MIDDLE,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp)
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                                uiState.reminderConfig.miniReminderSlots.forEach { slot ->
-                                    key(slot.id) {
-                                        SlotRow(
-                                            slot = slot,
-                                            canDelete = uiState.reminderConfig.miniReminderSlots.size > 1,
-                                            onToggle = { onToggleMiniSlot(slot.id) },
-                                            onEdit = { dialogRequest = SlotDialogRequest.EditMini(slot) },
-                                            onDelete = { onDeleteMiniSlot(slot.id) }
-                                        )
-                                    }
-                                }
-                                OutlinedButton(
-                                    onClick = { dialogRequest = SlotDialogRequest.AddMini() },
-                                    enabled = uiState.reminderConfig.miniReminderSlots.size < NotificationScheduler.MAX_SLOTS_PER_GROUP,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("add_mini_slot_button")
-                                ) {
-                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("إضافة وقت للذكر الخفيف")
-                                }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                        }
+                    }
+
+                    items(
+                        items = cfg.miniReminderSlots,
+                        key = { "mini_${it.id}" },
+                        contentType = { "slot_row" }
+                    ) { slot ->
+                        val canDelete = cfg.miniReminderSlots.size > 1
+                        val onToggle = remember(slot.id, onToggleMiniSlot) { { onToggleMiniSlot(slot.id) } }
+                        val onEdit = remember(slot) { { dialogRequest = SlotDialogRequest.EditMini(slot) } }
+                        val onDelete = remember(slot.id, onDeleteMiniSlot) { { onDeleteMiniSlot(slot.id) } }
+                        AdhkariCardSlice(
+                            position = CardSlicePosition.MIDDLE,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp)
+                        ) {
+                            SlotRow(
+                                slot = slot,
+                                canDelete = canDelete,
+                                onToggle = onToggle,
+                                onEdit = onEdit,
+                                onDelete = onDelete
+                            )
+                        }
+                    }
+
+                    item(key = "mini_add", contentType = "slot_add_button") {
+                        AdhkariCardSlice(
+                            position = CardSlicePosition.BOTTOM,
+                            contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 16.dp),
+                            bottomSpacing = 16.dp
+                        ) {
+                            OutlinedButton(
+                                onClick = openAddMini,
+                                enabled = cfg.miniReminderSlots.size < NotificationScheduler.MAX_SLOTS_PER_GROUP,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("add_mini_slot_button")
+                            ) {
+                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("إضافة وقت للذكر الخفيف")
                             }
                         }
                     }
                 }
-            }
 
-            // Floating Messenger-style Bubble (applies to both hourly and fixed-time mini reminders)
-            item(key = "floating_bubble_card", contentType = "floating_bubble") {
-                val cfg = uiState.reminderConfig
-                val overlayAllowed = uiState.permissionHealth.overlayAllowed
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, AdhkariThemeTokens.colors.cardBorder)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                // Floating Messenger-style Bubble (applies to both hourly and fixed-time mini reminders)
+                item(key = "floating_bubble_card", contentType = "floating_bubble") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.SINGLE,
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        bottomSpacing = 16.dp
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -547,12 +718,7 @@ fun RemindersScreen(
                             Spacer(modifier = Modifier.width(12.dp))
                             Switch(
                                 checked = cfg.overlayBubbleEnabled && overlayAllowed,
-                                onCheckedChange = { checked ->
-                                    val applied = onToggleOverlayBubble(checked)
-                                    if (!applied) {
-                                        showOverlayPermissionDialog = true
-                                    }
-                                },
+                                onCheckedChange = onOverlayBubbleCheckedChange,
                                 modifier = Modifier.testTag("overlay_bubble_switch")
                             )
                         }
@@ -560,7 +726,7 @@ fun RemindersScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (!overlayAllowed) {
                                 Button(
-                                    onClick = { showOverlayPermissionDialog = true },
+                                    onClick = openOverlayDialog,
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("grant_overlay_button")
@@ -569,12 +735,7 @@ fun RemindersScreen(
                                 }
                             }
                             FilledTonalButton(
-                                onClick = {
-                                    val launched = onTestFloatingBubble()
-                                    if (!launched) {
-                                        showOverlayPermissionDialog = true
-                                    }
-                                },
+                                onClick = onTestBubbleClick,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("test_floating_bubble_button")
@@ -584,18 +745,13 @@ fun RemindersScreen(
                         }
                     }
                 }
-            }
 
-            // Active Snoozes + Notification Drawer Actions Test
-            item(key = "snooze_test_card", contentType = "snooze_test") {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, AdhkariThemeTokens.colors.cardBorder)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                // Active Snoozes + Notification Drawer Actions Test
+                item(key = "snooze_header", contentType = "snooze_header") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.TOP,
+                        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -616,82 +772,66 @@ fun RemindersScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
 
-                        if (uiState.reminderConfig.activeSnoozes.isNotEmpty()) {
+                if (cfg.activeSnoozes.isNotEmpty()) {
+                    item(key = "snooze_divider", contentType = "slice_divider") {
+                        AdhkariCardSlice(
+                            position = CardSlicePosition.MIDDLE,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
+                        ) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                            uiState.reminderConfig.activeSnoozes.forEach { snooze ->
-                                key(snooze.id) {
-                                    val timeStr = remember(snooze.triggerAtEpochMillis) {
-                                        val cal = Calendar.getInstance().apply {
-                                            timeInMillis = snooze.triggerAtEpochMillis
-                                        }
-                                        String.format(
-                                            Locale.US,
-                                            "%02d:%02d",
-                                            cal.get(Calendar.HOUR_OF_DAY),
-                                            cal.get(Calendar.MINUTE)
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = "${snooze.period.titleAr} — الساعة $timeStr",
-                                            style = MaterialTheme.typography.bodyLarge
-                                        )
-                                        IconButton(onClick = { onCancelSnooze(snooze) }) {
-                                            Icon(Icons.Outlined.Delete, contentDescription = "إلغاء الغفوة")
-                                        }
-                                    }
-                                }
-                            }
                         }
+                    }
 
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton(
-                                onClick = {
-                                    if (!uiState.permissionHealth.notificationsGranted &&
-                                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                                    ) {
-                                        notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    } else {
-                                        onTestNotification(AdhkarPeriod.MORNING)
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("test_morning_notif_button")
-                            ) {
-                                Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("تجربة إشعار الصباح (مع أزرار الغفوة)")
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    if (!uiState.permissionHealth.notificationsGranted &&
-                                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                                    ) {
-                                        notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    } else {
-                                        onTestMiniNotification()
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("test_mini_notif_button")
-                            ) {
-                                Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("تجربة ذكر / آية عشوائية الآن")
-                            }
+                    items(
+                        items = cfg.activeSnoozes,
+                        key = { "snooze_${it.id}" },
+                        contentType = { "snooze_row" }
+                    ) { snooze ->
+                        val onCancel = remember(snooze, onCancelSnooze) { { onCancelSnooze(snooze) } }
+                        AdhkariCardSlice(
+                            position = CardSlicePosition.MIDDLE,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp)
+                        ) {
+                            ActiveSnoozeRow(
+                                snooze = snooze,
+                                onCancel = onCancel
+                            )
                         }
                     }
                 }
-            }
 
+                item(key = "snooze_actions", contentType = "snooze_actions") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.BOTTOM,
+                        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onTestMorningNotifClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("test_morning_notif_button")
+                        ) {
+                            Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("تجربة إشعار الصباح (مع أزرار الغفوة)")
+                        }
+
+                        OutlinedButton(
+                            onClick = onTestMiniNotifClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("test_mini_notif_button")
+                        ) {
+                            Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("تجربة ذكر / آية عشوائية الآن")
+                        }
+                    }
+                }
             }
         }
     }
@@ -775,78 +915,68 @@ fun RemindersScreen(
 }
 
 @Composable
-private fun ReminderGroupCard(
+private fun ReminderGroupHeader(
     title: String,
     subtitle: String,
     icon: ImageVector,
     accent: Color,
-    accentContainer: Color,
-    slots: List<ReminderSlot>,
-    onToggle: (String) -> Unit,
-    onEdit: (ReminderSlot) -> Unit,
-    onDelete: (String) -> Unit,
-    onAddClick: () -> Unit,
-    addButtonTag: String
+    accentContainer: Color
 ) {
-    Card(
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, AdhkariThemeTokens.colors.cardBorder)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = accentContainer
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = accentContainer
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier
-                            .padding(8.dp)
-                            .size(22.dp)
-                    )
-                }
-                Column {
-                    Text(text = title, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            slots.forEach { slot ->
-                key(slot.id) {
-                    SlotRow(
-                        slot = slot,
-                        canDelete = slots.size > 1,
-                        onToggle = { onToggle(slot.id) },
-                        onEdit = { onEdit(slot) },
-                        onDelete = { onDelete(slot.id) }
-                    )
-                }
-            }
-
-            OutlinedButton(
-                onClick = onAddClick,
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag(addButtonTag)
-            ) {
-                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("إضافة موعد جديد")
-            }
+                    .padding(8.dp)
+                    .size(22.dp)
+            )
+        }
+        Column {
+            Text(text = title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActiveSnoozeRow(
+    snooze: SnoozeEntry,
+    onCancel: () -> Unit
+) {
+    val timeStr = remember(snooze.triggerAtEpochMillis) {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = snooze.triggerAtEpochMillis
+        }
+        String.format(
+            Locale.US,
+            "%02d:%02d",
+            cal.get(Calendar.HOUR_OF_DAY),
+            cal.get(Calendar.MINUTE)
+        )
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = "${snooze.period.titleAr} — الساعة $timeStr",
+            style = MaterialTheme.typography.bodyLarge
+        )
+        IconButton(onClick = onCancel) {
+            Icon(Icons.Outlined.Delete, contentDescription = "إلغاء الغفوة")
         }
     }
 }
@@ -862,6 +992,7 @@ private fun SlotRow(
     val timeText = remember(slot.hour, slot.minute) {
         String.format(Locale.US, "%02d:%02d", slot.hour, slot.minute)
     }
+    val onSwitchChange = remember(onToggle) { { _: Boolean -> onToggle() } }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -904,7 +1035,7 @@ private fun SlotRow(
                 }
                 Switch(
                     checked = slot.enabled,
-                    onCheckedChange = { onToggle() }
+                    onCheckedChange = onSwitchChange
                 )
             }
         }

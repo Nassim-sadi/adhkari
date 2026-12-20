@@ -30,6 +30,7 @@ import com.ns.adhkari.model.DhikrItem
 import com.ns.adhkari.model.ReaderViewMode
 import com.ns.adhkari.model.ReminderConfig
 import com.ns.adhkari.model.ReminderSlot
+import com.ns.adhkari.model.SalatType
 import com.ns.adhkari.model.SessionStatus
 import com.ns.adhkari.model.SnoozeEntry
 import com.ns.adhkari.model.StreakRule
@@ -76,6 +77,9 @@ data class AdhkariUiState(
     val categoryCounts: Map<AdhkarCategory, Int> = emptyMap(),
     val activeCategory: AdhkarCategory? = null,
     val categoryRemaining: Map<String, Int> = emptyMap(),
+    val salatItems: Map<SalatType, List<DhikrItem>> = emptyMap(),
+    val activeSalat: SalatType? = null,
+    val salatRemaining: Map<String, Int> = emptyMap(),
     val settings: AppSettings = AppSettings(),
     val streakState: StreakState = StreakState(),
     val effectiveStreak: Int = 0,
@@ -171,6 +175,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             val recovery = repository.getRecoveryItems()
             val categories = AdhkarCategory.entries.associateWith { repository.getItemsForCategory(it) }
             val categoryCounts = categories.mapValues { entry -> entry.value.size }
+            val salats = SalatType.entries.associateWith { repository.getItemsForSalat(it) }
             val initialRecoveryRemaining = SessionTracker.buildInitialRemainingMap(recovery)
             val health = PermissionHealthHelper.checkHealth(appContext)
 
@@ -189,6 +194,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                             recoveryItems = recovery,
                             categoryItems = categories,
                             categoryCounts = categoryCounts,
+                            salatItems = salats,
                             recoveryRemaining = current.recoveryRemaining.ifEmpty { initialRecoveryRemaining },
                             permissionHealth = health
                         )
@@ -613,6 +619,101 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         }
         viewModelScope.launch {
             _snackbarEvents.emit("تمت إعادة ضبط ${category.titleAr}")
+        }
+    }
+
+    fun startSalatSession(salat: SalatType) {
+        _uiState.update { state ->
+            val items = state.salatItems[salat].orEmpty()
+            state.copy(
+                activeSalat = salat,
+                salatRemaining = SessionTracker.buildInitialRemainingMap(items)
+            )
+        }
+    }
+
+    fun tapSalatDhikr(salat: SalatType, item: DhikrItem) {
+        applySalatMutation(salat) { SessionTracker.decrementItem(item, it) }
+    }
+
+    fun markSalatDhikrDone(salat: SalatType, item: DhikrItem) {
+        applySalatMutation(salat) { SessionTracker.markItemDone(item, it) }
+    }
+
+    private fun applySalatMutation(
+        salat: SalatType,
+        mutateMap: (Map<String, Int>) -> Map<String, Int>
+    ) {
+        var completedNow = false
+        var streakCount = 0
+        _uiState.update { state ->
+            completedNow = false
+            val items = state.salatItems[salat].orEmpty()
+            if (items.isEmpty()) return@update state
+            val baseMap = if (state.activeSalat == salat) state.salatRemaining else emptyMap()
+            val updatedMap = mutateMap(baseMap)
+            if (updatedMap == baseMap) return@update state
+            val wasComplete = SessionTracker.isSessionComplete(items, baseMap, alreadyMarkedComplete = false)
+            val isNowComplete = SessionTracker.isSessionComplete(items, updatedMap, alreadyMarkedComplete = false)
+            completedNow = isNowComplete && !wasComplete
+            streakCount = state.effectiveStreak
+            state.copy(activeSalat = salat, salatRemaining = updatedMap)
+        }
+        if (completedNow) {
+            playChimeIfEnabled()
+            viewModelScope.launch {
+                _celebrationEvents.emit(
+                    CelebrationEvent(
+                        titleAr = "تقبل الله! أتممت أذكار بعد ${salat.titleAr}",
+                        subtitleAr = "بارك الله فيك وتقبل صلاتك وكتب لك أجر الذكر.",
+                        streakCount = streakCount,
+                        isDoubleToday = false
+                    )
+                )
+            }
+        }
+    }
+
+    fun markSalatRemainingDone(salat: SalatType) {
+        var completedNow = false
+        var streakCount = 0
+        _uiState.update { state ->
+            completedNow = false
+            val items = state.salatItems[salat].orEmpty()
+            if (items.isEmpty()) return@update state
+            val baseMap = if (state.activeSalat == salat) state.salatRemaining else emptyMap()
+            val wasComplete = SessionTracker.isSessionComplete(items, baseMap, alreadyMarkedComplete = false)
+            val updatedMap = SessionTracker.markAllRemainingDone(items, baseMap)
+            if (updatedMap == baseMap && state.activeSalat == salat) return@update state
+            completedNow = !wasComplete
+            streakCount = state.effectiveStreak
+            state.copy(activeSalat = salat, salatRemaining = updatedMap)
+        }
+        if (completedNow) {
+            playChimeIfEnabled()
+            viewModelScope.launch {
+                _celebrationEvents.emit(
+                    CelebrationEvent(
+                        titleAr = "تقبل الله! أتممت أذكار بعد ${salat.titleAr}",
+                        subtitleAr = "بارك الله فيك وتقبل صلاتك وكتب لك أجر الذكر.",
+                        streakCount = streakCount,
+                        isDoubleToday = false
+                    )
+                )
+            }
+        }
+    }
+
+    fun resetSalatSession(salat: SalatType) {
+        _uiState.update { state ->
+            val items = state.salatItems[salat].orEmpty()
+            state.copy(
+                activeSalat = salat,
+                salatRemaining = SessionTracker.buildInitialRemainingMap(items)
+            )
+        }
+        viewModelScope.launch {
+            _snackbarEvents.emit("تمت إعادة ضبط أذكار بعد ${salat.titleAr}")
         }
     }
 

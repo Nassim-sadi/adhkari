@@ -80,6 +80,7 @@ import com.ns.adhkari.model.AdhkarCategory
 import com.ns.adhkari.model.AdhkarPeriod
 import com.ns.adhkari.model.DhikrItem
 import com.ns.adhkari.model.ReaderViewMode
+import com.ns.adhkari.model.SalatType
 import com.ns.adhkari.ui.AdhkariUiState
 import com.ns.adhkari.ui.CelebrationEvent
 import com.ns.adhkari.ui.components.CelebrationOverlay
@@ -96,6 +97,7 @@ fun ReaderScreen(
     uiState: AdhkariUiState,
     period: AdhkarPeriod?,
     category: AdhkarCategory? = null,
+    salat: SalatType? = null,
     isRecoveryMode: Boolean,
     activeCelebration: CelebrationEvent?,
     onDismissCelebration: () -> Unit,
@@ -172,6 +174,7 @@ fun ReaderScreen(
 
     val items: List<DhikrItem> = when {
         isRecoveryMode -> uiState.recoveryItems
+        salat != null -> uiState.salatItems[salat].orEmpty()
         category != null -> uiState.categoryItems[category].orEmpty()
         period == AdhkarPeriod.EVENING -> uiState.eveningItems
         else -> uiState.morningItems
@@ -179,13 +182,14 @@ fun ReaderScreen(
 
     val remainingMap: Map<String, Int> = when {
         isRecoveryMode -> uiState.recoveryRemaining
+        salat != null -> uiState.salatRemaining
         category != null -> uiState.categoryRemaining
         period == AdhkarPeriod.EVENING -> uiState.progress.eveningRemaining
         else -> uiState.progress.morningRemaining
     }
 
     val alreadyComplete = when {
-        isRecoveryMode || category != null -> false
+        isRecoveryMode || category != null || salat != null -> false
         period == AdhkarPeriod.EVENING -> uiState.progress.eveningCompleted
         else -> uiState.progress.morningCompleted
     }
@@ -209,6 +213,7 @@ fun ReaderScreen(
 
     val titleText = when {
         isRecoveryMode -> "استعادة الشعلة (3 أذكار)"
+        salat != null -> "أذكار بعد ${salat.titleAr}"
         category != null -> category.titleAr
         period == AdhkarPeriod.EVENING -> "أذكار المساء"
         else -> "أذكار الصباح"
