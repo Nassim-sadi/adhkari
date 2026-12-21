@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.ns.adhkari.model.CompanionMood
 import com.ns.adhkari.model.CompanionStatus
 import com.ns.adhkari.model.SessionStatus
+import com.ns.adhkari.model.StreakState
 import com.ns.adhkari.ui.theme.AdhkariThemeTokens
 import kotlin.math.sin
 
@@ -147,7 +148,7 @@ fun StreakCompanionBanner(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = "$effectiveStreak يوم",
+                                        text = StreakState.formatDaysAr(effectiveStreak),
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface

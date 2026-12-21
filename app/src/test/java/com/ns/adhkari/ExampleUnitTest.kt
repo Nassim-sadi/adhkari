@@ -153,14 +153,14 @@ class ExampleUnitTest {
 
         val byId = dataset.items.associateBy { it.id }
         val expectedMarkers = mapOf(
-            "ayat_al_kursi" to listOf("﴿٢٥٥﴾"),
-            "sleep_ayat_al_kursi" to listOf("﴿٢٥٥﴾"),
-            "prayer_ayat_al_kursi" to listOf("﴿٢٥٥﴾"),
-            "duas_rabbana_atina" to listOf("﴿٢٠١﴾"),
-            "al_ikhlas" to listOf("﴿١﴾", "﴿٢﴾", "﴿٣﴾", "﴿٤﴾"),
-            "al_falaq" to listOf("﴿١﴾", "﴿٢﴾", "﴿٣﴾", "﴿٤﴾", "﴿٥﴾"),
-            "an_nas" to listOf("﴿١﴾", "﴿٢﴾", "﴿٣﴾", "﴿٤﴾", "﴿٥﴾", "﴿٦﴾"),
-            "sleep_amana_rasul" to listOf("﴿٢٨٥﴾", "﴿٢٨٦﴾")
+            "ayat_al_kursi" to listOf("﴿255﴾"),
+            "sleep_ayat_al_kursi" to listOf("﴿255﴾"),
+            "prayer_ayat_al_kursi" to listOf("﴿255﴾"),
+            "duas_rabbana_atina" to listOf("﴿201﴾"),
+            "al_ikhlas" to listOf("﴿1﴾", "﴿2﴾", "﴿3﴾", "﴿4﴾"),
+            "al_falaq" to listOf("﴿1﴾", "﴿2﴾", "﴿3﴾", "﴿4﴾", "﴿5﴾"),
+            "an_nas" to listOf("﴿1﴾", "﴿2﴾", "﴿3﴾", "﴿4﴾", "﴿5﴾", "﴿6﴾"),
+            "sleep_amana_rasul" to listOf("﴿285﴾", "﴿286﴾")
         )
         expectedMarkers.forEach { (id, markers) ->
             val item = byId.getValue(id)
@@ -170,19 +170,53 @@ class ExampleUnitTest {
             }
         }
         val amana = byId.getValue("sleep_amana_rasul")
-        assertTrue(amana.arabic.contains("﴿٢٨٥﴾\n"))
-        assertTrue(amana.arabicPlain.contains("﴿٢٨٥﴾\n"))
+        assertTrue(amana.arabic.contains("﴿285﴾\n"))
+        assertTrue(amana.arabicPlain.contains("﴿285﴾\n"))
         listOf("ayat_al_kursi", "sleep_ayat_al_kursi", "prayer_ayat_al_kursi").forEach { id ->
             val kurs = byId.getValue(id)
-            assertTrue("$id arabic should split clauses into lines", kurs.arabic.split('\n').size >= 4)
-            assertTrue("$id arabicPlain should split clauses into lines", kurs.arabicPlain.split('\n').size >= 4)
+            val expectedLines = if (id == "ayat_al_kursi") 2 else 1
+            assertEquals("$id arabic should flow naturally", expectedLines, kurs.arabic.split('\n').size)
+            assertEquals("$id arabicPlain should flow naturally", expectedLines, kurs.arabicPlain.split('\n').size)
+            assertTrue("$id arabic should keep waqf marks", kurs.arabic.contains('\u06DA'))
             assertTrue("$id arabicPlain should include bullet separators", kurs.arabicPlain.contains("•"))
         }
         val postPrayer = dataset.items.filter { it.period == com.ns.adhkari.model.AdhkarCategory.POST_PRAYER.key }
         assertEquals(8, postPrayer.size)
         assertTrue(postPrayer.any { it.id == "prayer_ayat_al_kursi" })
-        assertTrue(dataset.miniAdhkar.any { it.contains("(٥)") && it.contains("(٦)") })
-        assertTrue(dataset.miniAdhkar.any { it.contains("(٢)") && it.contains("(٣)") })
+        assertTrue(dataset.miniAdhkar.any { it.contains("(5)") && it.contains("(6)") })
+        assertTrue(dataset.miniAdhkar.any { it.contains("(2)") && it.contains("(3)") })
+        val arabicIndicDigits = Regex("[\\u0660-\\u0669]")
+        assertTrue(dataset.items.none { arabicIndicDigits.containsMatchIn(it.arabic) || arabicIndicDigits.containsMatchIn(it.arabicPlain) })
+        assertTrue(dataset.miniAdhkar.none { arabicIndicDigits.containsMatchIn(it) })
+    }
+
+    @Test
+    fun `verse number style toggles between western and arabic indic markers without touching hadith numbers`() {
+        val sample = "وَهُوَ الْعَلِيُّ الْعَظِيمُ ﴿255﴾ — سورة البقرة: 255 — رواه البخاري (2311)"
+        val arabicIndic = com.ns.adhkari.model.VerseNumberStyle.ARABIC_INDIC.formatVerseMarkers(sample)
+        assertEquals("وَهُوَ الْعَلِيُّ الْعَظِيمُ ﴿٢٥٥﴾ — سورة البقرة: ٢٥٥ — رواه البخاري (2311)", arabicIndic)
+        assertEquals(sample, com.ns.adhkari.model.VerseNumberStyle.WESTERN.formatVerseMarkers(arabicIndic))
+
+        val rangeRef = "سورة البقرة: 285-286 — رواه البخاري (5009) ومسلم (808)"
+        assertEquals(
+            "سورة البقرة: ٢٨٥-٢٨٦ — رواه البخاري (5009) ومسلم (808)",
+            com.ns.adhkari.model.VerseNumberStyle.ARABIC_INDIC.formatVerseMarkers(rangeRef)
+        )
+
+        val mini = "﴿فَإِنَّ مَعَ الْعُسْرِ يُسْرًا (5) إِنَّ مَعَ الْعُسْرِ يُسْرًا (6)﴾ — سورة الشرح: 5-6"
+        val miniIndic = com.ns.adhkari.model.VerseNumberStyle.ARABIC_INDIC.formatVerseMarkers(mini)
+        assertTrue(miniIndic.contains("(٥)") && miniIndic.contains("(٦)"))
+        assertTrue(miniIndic.endsWith("٥-٦"))
+        assertEquals(mini, com.ns.adhkari.model.VerseNumberStyle.WESTERN.formatVerseMarkers(miniIndic))
+        assertEquals(com.ns.adhkari.model.VerseNumberStyle.WESTERN, com.ns.adhkari.model.VerseNumberStyle.fromId(null))
+        assertEquals(com.ns.adhkari.model.VerseNumberStyle.ARABIC_INDIC, com.ns.adhkari.model.VerseNumberStyle.fromId("arabic_indic"))
+
+        assertEquals("0 يوم", com.ns.adhkari.model.StreakState.formatDaysAr(0))
+        assertEquals("يوم واحد", com.ns.adhkari.model.StreakState.formatDaysAr(1))
+        assertEquals("يومان", com.ns.adhkari.model.StreakState.formatDaysAr(2))
+        assertEquals("5 أيام", com.ns.adhkari.model.StreakState.formatDaysAr(5))
+        assertEquals("14 يوماً", com.ns.adhkari.model.StreakState.formatDaysAr(14))
+        assertTrue(com.ns.adhkari.model.SalatType.MAGHRIB.subtitleAr.contains("3×"))
     }
 
     @Test

@@ -69,7 +69,8 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                             val miniList = AdhkarRepository(appContext).getMiniAdhkar()
                             if (miniList.isNotEmpty()) {
                                 val nextIdx = storage.nextMiniDhikrIndex(miniList.size)
-                                val chosen = miniList[nextIdx]
+                                val verseStyle = storage.getSettingsSnapshot().verseNumberStyle
+                                val chosen = verseStyle.formatVerseMarkers(miniList[nextIdx])
                                 val popup = QueuedOverlayPopup(
                                     id = UUID.randomUUID().toString(),
                                     text = chosen,

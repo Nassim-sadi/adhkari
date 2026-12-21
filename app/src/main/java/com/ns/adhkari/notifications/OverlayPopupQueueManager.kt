@@ -205,7 +205,8 @@ object OverlayPopupQueueManager {
         }
 
         val settings = storage.getSettingsSnapshot()
-        val shown = OverlayBubbleManager.showBubbleAsync(appContext, next.text, settings.fontChoice)
+        val formattedText = settings.verseNumberStyle.formatVerseMarkers(next.text)
+        val shown = OverlayBubbleManager.showBubbleAsync(appContext, formattedText, settings.fontChoice)
         if (!shown) {
             if (isDeviceLockedOrNotInteractive(appContext)) {
                 // Screen locked right before addView ran; put it back at the front for unlock.
@@ -217,7 +218,7 @@ object OverlayPopupQueueManager {
                 return false
             }
             // Unlocked and permitted, yet WindowManager rejected addView (e.g., OEM background popup block).
-            AdhkariNotifications.showMiniDhikrNotification(appContext, next.text)
+            AdhkariNotifications.showMiniDhikrNotification(appContext, formattedText)
         }
 
         val nextDrainAt = System.currentTimeMillis() + LocalStorageService.OVERLAY_DRAIN_DELAY_MS

@@ -768,7 +768,7 @@ fun RemindersScreen(
                             )
                         }
                         Text(
-                            text = "كل تنبيه يصل مع أزرار غفوة مباشرة في الإشعار (إغفاء 15د، إغفاء 30د، إغفاء ساعة) للتأجيل دون فتح التطبيق.",
+                            text = "كل تنبيه يصل مع أزرار غفوة مباشرة في الإشعار (غفوة 15د، غفوة 30د، غفوة ساعة) للتأجيل دون فتح التطبيق.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

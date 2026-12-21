@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -26,8 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.InlineTextContent
-import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.Check
@@ -57,19 +54,18 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.Placeholder
-import androidx.compose.ui.text.PlaceholderVerticalAlign
-import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ns.adhkari.model.DhikrItem
+import com.ns.adhkari.model.VerseNumberStyle
 import com.ns.adhkari.ui.theme.AdhkariThemeTokens
 import com.ns.adhkari.ui.theme.tabularNumbers
 
@@ -79,6 +75,7 @@ data class DhikrCardStyle(
     val fontSizeSp: Float,
     val lineHeightMultiplier: Float,
     val showTashkeel: Boolean,
+    val verseNumberStyle: VerseNumberStyle = VerseNumberStyle.WESTERN,
     val showReferences: Boolean,
     val tapAnywhereToCount: Boolean
 ) {
@@ -273,8 +270,11 @@ fun DhikrCard(
                                 tint = footerColor,
                                 modifier = Modifier.size(16.dp)
                             )
+                            val referenceText = remember(item.reference, item.source, style.verseNumberStyle) {
+                                style.verseNumberStyle.formatVerseMarkers(item.reference.ifBlank { item.source })
+                            }
                             Text(
-                                text = item.reference.ifBlank { item.source },
+                                text = referenceText,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = footerColor
                             )
@@ -396,10 +396,8 @@ private fun DhikrArabicText(
     }
 
     val tokens = AdhkariThemeTokens.colors
-    val badgeBorderColor = if (isDone) tokens.success.copy(alpha = 0.55f) else MaterialTheme.colorScheme.secondary.copy(alpha = 0.72f)
-    val badgeFillColor = if (isDone) tokens.success.copy(alpha = 0.14f) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f)
-    val badgeTextColor = if (isDone) tokens.successMuted else MaterialTheme.colorScheme.onSecondaryContainer
     val waqfColor = if (isDone) tokens.success else MaterialTheme.colorScheme.secondary
+    val markerColor = if (isDone) tokens.successMuted else MaterialTheme.colorScheme.secondary
     val openingColor = if (isDone) tokens.successMuted else MaterialTheme.colorScheme.onSurfaceVariant
 
     val paragraphs = remember(text) {
@@ -412,13 +410,8 @@ private fun DhikrArabicText(
     }
 
     val (openingLine, bodyLines) = paragraphs
-    val digitTextStyle = remember(style.fontSizeSp) {
-        TextStyle(
-            fontSize = (style.fontSizeSp * 0.46f).coerceIn(10f, 16f).sp,
-            fontWeight = FontWeight.Bold,
-            fontFeatureSettings = "tnum",
-            platformStyle = PlatformTextStyle(includeFontPadding = false)
-        )
+    val verseBodyStyle = remember(style.arabicTextStyle) {
+        style.arabicTextStyle.copy(lineBreak = LineBreak.Paragraph)
     }
 
     Column(
@@ -438,34 +431,30 @@ private fun DhikrArabicText(
             )
         }
 
-        bodyLines.forEachIndexed { lineIdx, line ->
+        bodyLines.forEach { line ->
             val lineHasMarkers = line.indexOf('\uFD3F') >= 0 ||
                 line.any { it == '\u06D6' || it == '\u06D7' || it == '\u06DA' || it == '•' }
             if (!lineHasMarkers) {
                 Text(
                     text = line,
-                    style = style.arabicTextStyle,
+                    style = verseBodyStyle,
                     color = bodyColor,
                     textAlign = TextAlign.Start,
                     modifier = Modifier.fillMaxWidth()
                 )
             } else {
-                val parsed = remember(line, style.fontSizeSp, badgeBorderColor, badgeFillColor, badgeTextColor, waqfColor) {
+                val annotated = remember(line, style.fontSizeSp, style.verseNumberStyle, markerColor, waqfColor) {
                     buildAyahAnnotatedText(
                         line = line,
-                        idPrefix = "ayah_${lineIdx}_",
                         fontSizeSp = style.fontSizeSp,
-                        digitTextStyle = digitTextStyle,
-                        borderColor = badgeBorderColor,
-                        fillColor = badgeFillColor,
-                        textColor = badgeTextColor,
+                        verseNumberStyle = style.verseNumberStyle,
+                        markerColor = markerColor,
                         waqfColor = waqfColor
                     )
                 }
                 Text(
-                    text = parsed.first,
-                    inlineContent = parsed.second,
-                    style = style.arabicTextStyle,
+                    text = annotated,
+                    style = verseBodyStyle,
                     color = bodyColor,
                     textAlign = TextAlign.Start,
                     modifier = Modifier.fillMaxWidth()
@@ -477,80 +466,44 @@ private fun DhikrArabicText(
 
 private fun buildAyahAnnotatedText(
     line: String,
-    idPrefix: String,
     fontSizeSp: Float,
-    digitTextStyle: TextStyle,
-    borderColor: Color,
-    fillColor: Color,
-    textColor: Color,
+    verseNumberStyle: VerseNumberStyle,
+    markerColor: Color,
     waqfColor: Color
-): Pair<AnnotatedString, Map<String, InlineTextContent>> {
-    val inlineMap = mutableMapOf<String, InlineTextContent>()
+): AnnotatedString {
+    val markerSpanStyle = SpanStyle(
+        color = markerColor,
+        fontSize = (fontSizeSp * 0.72f).coerceAtLeast(13f).sp,
+        fontWeight = FontWeight.SemiBold,
+        fontFeatureSettings = "tnum"
+    )
     val waqfSpanStyle = SpanStyle(
         color = waqfColor,
-        fontSize = (fontSizeSp * 1.1f).sp,
+        fontSize = fontSizeSp.sp,
         fontWeight = FontWeight.Bold
     )
     val bulletSpanStyle = SpanStyle(
         color = waqfColor.copy(alpha = 0.85f),
-        fontSize = (fontSizeSp * 0.88f).sp
+        fontSize = (fontSizeSp * 0.80f).sp
     )
-    val annotated = buildAnnotatedString {
+    return buildAnnotatedString {
         var lastIndex = 0
-        var counter = 0
         for (match in AyahOrPauseRegex.findAll(line)) {
             if (match.range.first > lastIndex) {
                 append(line.substring(lastIndex, match.range.first))
             }
             val digits = match.groupValues[1]
             if (digits.isNotEmpty()) {
-                val id = "${idPrefix}${counter++}"
-                val badgeHeightSp = (fontSizeSp * 1.04f).coerceIn(22f, 38f)
-                val badgeWidthSp = when {
-                    digits.length <= 1 -> badgeHeightSp
-                    digits.length == 2 -> badgeHeightSp * 1.24f
-                    else -> badgeHeightSp * 1.56f
-                }
-                val shape = if (digits.length <= 1) CircleShape else RoundedCornerShape(50)
-
-                // Non-breaking space prevents the ayah badge from wrapping alone onto a new line
-                append('\u00A0')
-                appendInlineContent(id = id, alternateText = "﴿$digits﴾")
-                inlineMap[id] = InlineTextContent(
-                    placeholder = Placeholder(
-                        width = (badgeWidthSp + 6f).sp,
-                        height = badgeHeightSp.sp,
-                        placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
-                    )
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 3.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Surface(
-                            shape = shape,
-                            color = fillColor,
-                            border = BorderStroke(1.dp, borderColor),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = digits,
-                                    style = digitTextStyle,
-                                    color = textColor,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    }
+                // Pure inline text with narrow no-break glue keeps ﴿1﴾/﴿١﴾ compact and attached to the preceding word
+                append('\u202F')
+                withStyle(markerSpanStyle) {
+                    append('\uFD3F')
+                    append(verseNumberStyle.formatDigits(digits))
+                    append('\uFD3E')
                 }
             } else {
                 val pause = match.groupValues[2]
-                append('\u00A0')
+                append('\u202F')
                 withStyle(if (pause == "•") bulletSpanStyle else waqfSpanStyle) {
                     append(pause)
                 }
@@ -561,5 +514,4 @@ private fun buildAyahAnnotatedText(
             append(line.substring(lastIndex))
         }
     }
-    return annotated to inlineMap
 }

@@ -46,6 +46,7 @@ import com.ns.adhkari.logic.SessionTracker
 import com.ns.adhkari.logic.StreakEngine
 import com.ns.adhkari.logic.TasbihEngine
 import com.ns.adhkari.model.AdhkarPeriod
+import com.ns.adhkari.model.StreakState
 import com.ns.adhkari.notifications.AdhkariNotifications
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -184,7 +185,7 @@ class AdhkariWidget : GlanceAppWidget() {
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        text = "$effectiveStreak يوم",
+                        text = StreakState.formatDaysAr(effectiveStreak),
                         style = TextStyle(
                             color = goldText,
                             fontSize = 11.sp,
@@ -219,7 +220,7 @@ class AdhkariWidget : GlanceAppWidget() {
                             )
                         )
                         Text(
-                            text = if (morningDone) "مكتمل ✓" else "$morningPercent%",
+                            text = if (morningDone) "مكتملة ✓" else "$morningPercent%",
                             style = TextStyle(
                                 color = if (morningDone) doneText else mutedTextColor,
                                 fontSize = 11.sp
@@ -248,7 +249,7 @@ class AdhkariWidget : GlanceAppWidget() {
                             )
                         )
                         Text(
-                            text = if (eveningDone) "مكتمل ✓" else "$eveningPercent%",
+                            text = if (eveningDone) "مكتملة ✓" else "$eveningPercent%",
                             style = TextStyle(
                                 color = if (eveningDone) doneText else mutedTextColor,
                                 fontSize = 11.sp
@@ -288,7 +289,7 @@ class AdhkariWidget : GlanceAppWidget() {
                 }
                 Spacer(modifier = GlanceModifier.width(6.dp))
                 Button(
-                    text = "+1 تسبيح",
+                    text = "+1 تسبيحة",
                     onClick = actionRunCallback<IncrementTasbihWidgetAction>(),
                     colors = ButtonDefaults.buttonColors(
                         backgroundColor = primaryColor,

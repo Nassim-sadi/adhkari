@@ -64,13 +64,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ns.adhkari.model.ArabicFontChoice
 import com.ns.adhkari.model.StreakRule
 import com.ns.adhkari.model.ThemeChoice
+import com.ns.adhkari.model.VerseNumberStyle
 import com.ns.adhkari.notifications.PermissionHealthHelper
 import com.ns.adhkari.ui.AdhkariUiState
 import com.ns.adhkari.ui.components.AdhkariCardSlice
@@ -90,6 +94,7 @@ fun SettingsScreen(
     onFontSizeChange: (Float) -> Unit,
     onLineHeightChange: (Float) -> Unit,
     onShowTashkeelChange: (Boolean) -> Unit,
+    onVerseNumberStyleChange: (VerseNumberStyle) -> Unit,
     onShowReferencesChange: (Boolean) -> Unit,
     onTapAnywhereChange: (Boolean) -> Unit,
     onAutoAdvanceChange: (Boolean) -> Unit,
@@ -250,13 +255,31 @@ fun SettingsScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            val sampleText = if (settings.showTashkeel) {
-                                "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ"
+                            val samplePhrase = if (settings.showTashkeel) {
+                                "وَهُوَ الْعَلِيُّ الْعَظِيمُ"
                             } else {
-                                "سبحان الله وبحمده، سبحان الله العظيم"
+                                "وهو العلي العظيم"
+                            }
+                            val sampleMarker = settings.verseNumberStyle.formatVerseMarkers("﴿255﴾")
+                            val markerColor = MaterialTheme.colorScheme.secondary
+                            val annotatedSample = remember(samplePhrase, sampleMarker, draftFontSize, markerColor) {
+                                buildAnnotatedString {
+                                    append(samplePhrase)
+                                    append('\u202F')
+                                    withStyle(
+                                        SpanStyle(
+                                            color = markerColor,
+                                            fontSize = (draftFontSize * 0.72f).coerceAtLeast(13f).sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFeatureSettings = "tnum"
+                                        )
+                                    ) {
+                                        append(sampleMarker)
+                                    }
+                                }
                             }
                             Text(
-                                text = sampleText,
+                                text = annotatedSample,
                                 fontFamily = settings.fontChoice.toFontFamily(),
                                 fontSize = draftFontSize.sp,
                                 lineHeight = (draftFontSize * draftLineHeight).sp,
@@ -326,6 +349,35 @@ fun SettingsScreen(
                             checked = settings.showTashkeel,
                             onCheckedChange = onShowTashkeelChange
                         )
+                    }
+                }
+
+                item(key = "typo_verse_numbers", contentType = "section_header_chips") {
+                    AdhkariCardSlice(
+                        position = CardSlicePosition.MIDDLE,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "أرقام الآيات",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            VerseNumberStyle.entries.forEach { numStyle ->
+                                val onSelectStyle = remember(numStyle, onVerseNumberStyleChange) {
+                                    { onVerseNumberStyleChange(numStyle) }
+                                }
+                                FilterChip(
+                                    selected = settings.verseNumberStyle == numStyle,
+                                    onClick = onSelectStyle,
+                                    label = { Text(numStyle.displayNameAr) },
+                                    modifier = Modifier.testTag("verse_number_chip_${numStyle.id}")
+                                )
+                            }
+                        }
                     }
                 }
 

@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.ns.adhkari.model.StreakState
 import com.ns.adhkari.ui.CelebrationEvent
 import com.ns.adhkari.ui.theme.AdhkariThemeTokens
 import kotlinx.coroutines.launch
@@ -162,7 +163,7 @@ fun CelebrationOverlay(
                             modifier = Modifier.size(24.dp)
                         )
                         Text(
-                            text = "سلسلة ${event.streakCount} يوم",
+                            text = "سلسلة ${StreakState.formatDaysAr(event.streakCount)}",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface

@@ -7,7 +7,8 @@
     public <init>();
 }
 
-# Moshi generated JsonAdapters and model classes
+# Moshi generated JsonAdapters and model classes (keep class names for adapter lookup)
+-keep @com.squareup.moshi.JsonClass class * { *; }
 -keepclassmembers class com.ns.adhkari.model.** {
     <init>(...);
 }
@@ -16,6 +17,3 @@
 # Keep BroadcastReceivers referenced in AndroidManifest.xml
 -keep class com.ns.adhkari.notifications.** { *; }
 -keep class com.ns.adhkari.widget.** { *; }
-
--keep class * extends androidx.room.RoomDatabase { <init>(); }
--keep class * extends androidx.work.InputMerger { <init>(); }

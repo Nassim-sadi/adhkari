@@ -53,7 +53,7 @@ enum class SalatType(
     MAGHRIB(
         key = "maghrib",
         titleAr = "صلاة المغرب",
-        subtitleAr = "التهليل 10× • المعوذات 3 مرات",
+        subtitleAr = "التهليل 10× • المعوذات 3×",
         hasExtraAdhkar = true
     ),
     ISHA(
@@ -72,7 +72,7 @@ enum class SalatType(
 enum class SessionStatus(val labelAr: String) {
     PENDING("لم تبدأ"),
     IN_PROGRESS("قيد القراءة"),
-    DONE("مكتمل ✓")
+    DONE("مكتملة ✓")
 }
 
 enum class ArabicFontChoice(val id: String, val displayNameAr: String) {
@@ -123,6 +123,36 @@ enum class ReaderViewMode(val id: String, val labelAr: String) {
     companion object {
         fun fromId(id: String?): ReaderViewMode =
             entries.firstOrNull { it.id == id } ?: VERTICAL_LIST
+    }
+}
+
+private val VerseMarkerSpanRegex = Regex("""\uFD3F[^\uFD3E]*\uFD3E|سورة\s+[^:\n—]+:\s*[0-9\u0660-\u0669]+(?:\s*[-–]\s*[0-9\u0660-\u0669]+)?""")
+
+enum class VerseNumberStyle(val id: String, val displayNameAr: String) {
+    WESTERN("western", "أرقام غربية (123)"),
+    ARABIC_INDIC("arabic_indic", "أرقام شرقية (١٢٣)");
+
+    fun formatDigits(digits: String): String = when (this) {
+        WESTERN -> buildString(digits.length) {
+            digits.forEach { ch ->
+                append(if (ch in '\u0660'..'\u0669') ('0' + (ch - '\u0660')) else ch)
+            }
+        }
+        ARABIC_INDIC -> buildString(digits.length) {
+            digits.forEach { ch ->
+                append(if (ch in '0'..'9') ('\u0660' + (ch - '0')) else ch)
+            }
+        }
+    }
+
+    fun formatVerseMarkers(text: String): String {
+        if (text.indexOf('\uFD3F') < 0 && !text.contains("سورة")) return text
+        return VerseMarkerSpanRegex.replace(text) { match -> formatDigits(match.value) }
+    }
+
+    companion object {
+        fun fromId(id: String?): VerseNumberStyle =
+            entries.firstOrNull { it.id == id } ?: WESTERN
     }
 }
 
@@ -220,6 +250,7 @@ data class AppSettings(
     val fontSizeSp: Float = 22f,
     val lineHeightMultiplier: Float = 1.75f,
     val showTashkeel: Boolean = true,
+    val verseNumberStyle: VerseNumberStyle = VerseNumberStyle.WESTERN,
     val showReferences: Boolean = true,
     val tapAnywhereToCount: Boolean = true,
     val autoAdvanceOnComplete: Boolean = true,
@@ -248,7 +279,17 @@ data class StreakState(
     val bestStreak: Int = 0,
     val lastActiveLogicalDate: String? = null,
     val lastDoubleLogicalDate: String? = null
-)
+) {
+    companion object {
+        fun formatDaysAr(days: Int): String = when (days) {
+            0 -> "0 يوم"
+            1 -> "يوم واحد"
+            2 -> "يومان"
+            in 3..10 -> "$days أيام"
+            else -> "$days يوماً"
+        }
+    }
+}
 
 @Immutable
 data class CompanionStatus(

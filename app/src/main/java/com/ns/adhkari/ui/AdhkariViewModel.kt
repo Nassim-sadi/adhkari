@@ -37,6 +37,7 @@ import com.ns.adhkari.model.StreakRule
 import com.ns.adhkari.model.StreakState
 import com.ns.adhkari.model.TasbihState
 import com.ns.adhkari.model.ThemeChoice
+import com.ns.adhkari.model.VerseNumberStyle
 import com.ns.adhkari.notifications.AdhkariNotifications
 import com.ns.adhkari.notifications.NotificationScheduler
 import com.ns.adhkari.notifications.OverlayBubbleManager
@@ -791,7 +792,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
 
     fun snoozeSessionMinutes(period: AdhkarPeriod, minutes: Int) {
         val triggerAt = System.currentTimeMillis() + minutes * 60_000L
-        scheduleSnoozeAt(period, triggerAt, "تم تأجيل تنبيه ${period.titleAr} لمدة $minutes دقيقة")
+        scheduleSnoozeAt(period, triggerAt, "تمت جدولة غفوة ${period.titleAr} لمدة $minutes دقيقة")
     }
 
     fun snoozeSessionAtTime(period: AdhkarPeriod, hour: Int, minute: Int) {
@@ -807,7 +808,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         val timeText = String.format(Locale.US, "%02d:%02d", hour, minute)
-        scheduleSnoozeAt(period, cal.timeInMillis, "تم تحديد تذكير ${period.titleAr} الساعة $timeText")
+        scheduleSnoozeAt(period, cal.timeInMillis, "تمت جدولة غفوة ${period.titleAr} الساعة $timeText")
     }
 
     private fun scheduleSnoozeAt(period: AdhkarPeriod, triggerAtMillis: Long, feedbackMsg: String) {
@@ -1030,11 +1031,12 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             val miniList = repository.getMiniAdhkar()
             if (miniList.isNotEmpty()) {
                 val nextIdx = storage.nextMiniDhikrIndex(miniList.size)
-                val chosen = miniList[nextIdx]
+                val currentSettings = _uiState.value.settings
+                val chosen = currentSettings.verseNumberStyle.formatVerseMarkers(miniList[nextIdx])
                 val shown = OverlayBubbleManager.showBubbleAsync(
                     appContext,
                     chosen,
-                    _uiState.value.settings.fontChoice
+                    currentSettings.fontChoice
                 )
                 if (!shown) {
                     _snackbarEvents.emit("تعذر عرض الفقاعة؛ تحقق من إذن الظهور فوق التطبيقات وإعدادات النوافذ المنبثقة")
@@ -1053,7 +1055,8 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             val miniList = repository.getMiniAdhkar()
             if (miniList.isNotEmpty()) {
                 val nextIdx = storage.nextMiniDhikrIndex(miniList.size)
-                AdhkariNotifications.showMiniDhikrNotification(appContext, miniList[nextIdx])
+                val chosen = _uiState.value.settings.verseNumberStyle.formatVerseMarkers(miniList[nextIdx])
+                AdhkariNotifications.showMiniDhikrNotification(appContext, chosen)
             }
         }
     }
@@ -1091,10 +1094,17 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     fun setFontSize(sizeSp: Float) = updateSetting { it.copy(fontSizeSp = sizeSp) }
     fun setLineHeight(mult: Float) = updateSetting { it.copy(lineHeightMultiplier = mult) }
     fun setShowTashkeel(show: Boolean) = updateSetting { it.copy(showTashkeel = show) }
+    fun setVerseNumberStyle(style: VerseNumberStyle) = updateSetting { it.copy(verseNumberStyle = style) }
     fun setShowReferences(show: Boolean) = updateSetting { it.copy(showReferences = show) }
     fun setTapAnywhere(enabled: Boolean) = updateSetting { it.copy(tapAnywhereToCount = enabled) }
     fun setAutoAdvance(enabled: Boolean) = updateSetting { it.copy(autoAdvanceOnComplete = enabled) }
-    fun setHapticOnTap(enabled: Boolean) = updateSetting { it.copy(hapticOnTap = enabled) }
+    fun setHapticOnTap(enabled: Boolean) {
+        updateSetting { it.copy(hapticOnTap = enabled) }
+        _uiState.update { state ->
+            state.copy(tasbihState = state.tasbihState.copy(hapticEnabled = enabled))
+        }
+        saveTasbihAsync()
+    }
     fun setCompletionChime(enabled: Boolean) = updateSetting { it.copy(completionChime = enabled) }
     fun setStreakRule(rule: StreakRule) = updateSetting { it.copy(streakRule = rule) }
     fun setThemeChoice(theme: ThemeChoice) = updateSetting { it.copy(themeChoice = theme) }
@@ -1347,6 +1357,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             state.copy(tasbihState = state.tasbihState.copy(hapticEnabled = enabled))
         }
         saveTasbihAsync()
+        updateSetting { it.copy(hapticOnTap = enabled) }
     }
 
     private fun triggerTasbihVibration(

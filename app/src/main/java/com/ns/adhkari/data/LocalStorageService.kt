@@ -28,6 +28,7 @@ import com.ns.adhkari.model.TasbihPreset
 import com.ns.adhkari.model.TasbihState
 import com.ns.adhkari.model.TasbihStep
 import com.ns.adhkari.model.ThemeChoice
+import com.ns.adhkari.model.VerseNumberStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -45,6 +46,7 @@ class LocalStorageService(private val context: Context) {
         val FONT_SIZE_SP = floatPreferencesKey("font_size_sp")
         val LINE_HEIGHT_MULT = floatPreferencesKey("line_height_mult")
         val SHOW_TASHKEEL = booleanPreferencesKey("show_tashkeel")
+        val VERSE_NUMBER_STYLE = stringPreferencesKey("verse_number_style")
         val SHOW_REFERENCES = booleanPreferencesKey("show_references")
         val TAP_ANYWHERE = booleanPreferencesKey("tap_anywhere")
         val AUTO_ADVANCE = booleanPreferencesKey("auto_advance")
@@ -107,6 +109,7 @@ class LocalStorageService(private val context: Context) {
         fontSizeSp = prefs[Keys.FONT_SIZE_SP] ?: 22f,
         lineHeightMultiplier = prefs[Keys.LINE_HEIGHT_MULT] ?: 1.75f,
         showTashkeel = prefs[Keys.SHOW_TASHKEEL] ?: true,
+        verseNumberStyle = VerseNumberStyle.fromId(prefs[Keys.VERSE_NUMBER_STYLE]),
         showReferences = prefs[Keys.SHOW_REFERENCES] ?: true,
         tapAnywhereToCount = prefs[Keys.TAP_ANYWHERE] ?: true,
         autoAdvanceOnComplete = prefs[Keys.AUTO_ADVANCE] ?: true,
@@ -267,6 +270,7 @@ class LocalStorageService(private val context: Context) {
         prefs[Keys.FONT_SIZE_SP] = updated.fontSizeSp
         prefs[Keys.LINE_HEIGHT_MULT] = updated.lineHeightMultiplier
         prefs[Keys.SHOW_TASHKEEL] = updated.showTashkeel
+        prefs[Keys.VERSE_NUMBER_STYLE] = updated.verseNumberStyle.id
         prefs[Keys.SHOW_REFERENCES] = updated.showReferences
         prefs[Keys.TAP_ANYWHERE] = updated.tapAnywhereToCount
         prefs[Keys.AUTO_ADVANCE] = updated.autoAdvanceOnComplete
@@ -511,6 +515,7 @@ class LocalStorageService(private val context: Context) {
                 put("fontSizeSp", settings.fontSizeSp.toDouble())
                 put("lineHeightMultiplier", settings.lineHeightMultiplier.toDouble())
                 put("showTashkeel", settings.showTashkeel)
+                put("verseNumberStyle", settings.verseNumberStyle.id)
                 put("showReferences", settings.showReferences)
                 put("tapAnywhereToCount", settings.tapAnywhereToCount)
                 put("autoAdvanceOnComplete", settings.autoAdvanceOnComplete)
@@ -575,6 +580,7 @@ class LocalStorageService(private val context: Context) {
                     fontSizeSp = settingsObj.optDouble("fontSizeSp", current.fontSizeSp.toDouble()).toFloat().coerceIn(16f, 34f),
                     lineHeightMultiplier = settingsObj.optDouble("lineHeightMultiplier", current.lineHeightMultiplier.toDouble()).toFloat().coerceIn(1.35f, 2.25f),
                     showTashkeel = settingsObj.optBoolean("showTashkeel", current.showTashkeel),
+                    verseNumberStyle = VerseNumberStyle.fromId(settingsObj.optString("verseNumberStyle", current.verseNumberStyle.id)),
                     showReferences = settingsObj.optBoolean("showReferences", current.showReferences),
                     tapAnywhereToCount = settingsObj.optBoolean("tapAnywhereToCount", current.tapAnywhereToCount),
                     autoAdvanceOnComplete = settingsObj.optBoolean("autoAdvanceOnComplete", current.autoAdvanceOnComplete),

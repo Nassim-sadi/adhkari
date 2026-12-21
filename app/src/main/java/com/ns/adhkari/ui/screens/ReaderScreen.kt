@@ -87,6 +87,7 @@ import com.ns.adhkari.ui.components.CelebrationOverlay
 import com.ns.adhkari.ui.components.DhikrCard
 import com.ns.adhkari.ui.components.DhikrCardStyle
 import com.ns.adhkari.ui.theme.doneAccentColor
+import com.ns.adhkari.ui.theme.tabularNumbers
 import com.ns.adhkari.ui.theme.toFontFamily
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -137,6 +138,7 @@ fun ReaderScreen(
         settings.fontSizeSp,
         settings.lineHeightMultiplier,
         settings.showTashkeel,
+        settings.verseNumberStyle,
         settings.showReferences,
         settings.tapAnywhereToCount
     ) {
@@ -145,21 +147,23 @@ fun ReaderScreen(
             fontSizeSp = settings.fontSizeSp,
             lineHeightMultiplier = settings.lineHeightMultiplier,
             showTashkeel = settings.showTashkeel,
+            verseNumberStyle = settings.verseNumberStyle,
             showReferences = settings.showReferences,
             tapAnywhereToCount = settings.tapAnywhereToCount
         )
     }
 
-    val handleShareItem: (DhikrItem) -> Unit = remember(context, settings.showTashkeel) {
+    val handleShareItem: (DhikrItem) -> Unit = remember(context, settings.showTashkeel, settings.verseNumberStyle) {
         { item ->
-            val bodyText = if (settings.showTashkeel) item.arabic else item.arabicPlain
+            val rawBody = if (settings.showTashkeel) item.arabic else item.arabicPlain
+            val bodyText = settings.verseNumberStyle.formatVerseMarkers(rawBody)
             val shareBody = buildString {
                 append(item.title)
                 append("\n\n")
                 append(bodyText)
                 if (item.reference.isNotBlank()) {
                     append("\n\n— ")
-                    append(item.reference)
+                    append(settings.verseNumberStyle.formatVerseMarkers(item.reference))
                 }
                 append("\n\nمن تطبيق أذكاري")
             }
@@ -284,7 +288,7 @@ fun ReaderScreen(
                             )
                             Text(
                                 text = "$doneCount / $totalCount",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelMedium.tabularNumbers,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -475,7 +479,12 @@ fun ReaderScreen(
                             totalCount = totalCount,
                             isRecoveryMode = isRecoveryMode,
                             doneCount = doneCount,
-                            onMarkRemainingDone = onMarkRemainingDone
+                            onMarkRemainingDone = {
+                                if (currentHapticEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                                onMarkRemainingDone()
+                            }
                         )
                     }
                 }
@@ -585,7 +594,7 @@ private fun ReaderPagerControls(
         ) {
             Text(
                 text = "${currentPage + 1} من $totalCount",
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge.tabularNumbers,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
             )
@@ -610,7 +619,7 @@ private fun ReaderPagerControls(
                     .height(48.dp)
                     .testTag("mark_remaining_done_pager_button")
             ) {
-                Text("إتمام الكل")
+                Text("إتمام الباقي")
             }
         } else {
             Spacer(modifier = Modifier.width(72.dp))

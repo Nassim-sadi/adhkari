@@ -427,7 +427,7 @@ private fun SessionActionCard(
 
                 if (status == SessionStatus.DONE) {
                     AdhkariStatusPill(
-                        label = "تم",
+                        label = "مكتملة",
                         containerColor = doneAccent,
                         contentColor = Color.White,
                         icon = Icons.Filled.CheckCircle
@@ -538,7 +538,7 @@ private fun SessionActionCard(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Snooze,
-                            contentDescription = "تأجيل",
+                            contentDescription = "غفوة",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .size(18.dp)

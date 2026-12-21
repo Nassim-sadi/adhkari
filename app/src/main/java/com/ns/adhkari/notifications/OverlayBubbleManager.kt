@@ -95,7 +95,7 @@ object OverlayBubbleManager {
 
                 // Circular Messenger-style emerald/gold head badge
                 val headBadge = TextView(appContext).apply {
-                    this.text = if (isVerse) "۝" else "ذِكر"
+                    this.text = if (isVerse) "آية" else "ذِكر"
                     setTextColor(Color.parseColor("#FFF8E7"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     typeface?.let { setTypeface(it, Typeface.BOLD) }

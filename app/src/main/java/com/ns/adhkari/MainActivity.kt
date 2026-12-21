@@ -476,6 +476,7 @@ private fun MainContent(
                                     onFontSizeChange = viewModel::setFontSize,
                                     onLineHeightChange = viewModel::setLineHeight,
                                     onShowTashkeelChange = viewModel::setShowTashkeel,
+                                    onVerseNumberStyleChange = viewModel::setVerseNumberStyle,
                                     onShowReferencesChange = viewModel::setShowReferences,
                                     onTapAnywhereChange = viewModel::setTapAnywhere,
                                     onAutoAdvanceChange = viewModel::setAutoAdvance,

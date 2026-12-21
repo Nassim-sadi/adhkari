@@ -93,6 +93,7 @@ import com.ns.adhkari.ui.components.TasbihPresetDialog
 import com.ns.adhkari.ui.theme.AdhkariThemeTokens
 import com.ns.adhkari.ui.theme.doneAccentColor
 import com.ns.adhkari.ui.theme.doneContainerColor
+import com.ns.adhkari.ui.theme.tabularNumbers
 import com.ns.adhkari.ui.theme.toFontFamily
 import kotlin.math.PI
 import kotlin.math.cos
@@ -148,7 +149,7 @@ fun MisbahaScreen(
                         )
                         Text(
                             text = "تسبيح اليوم: ${tasbih.todayCount}",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.tabularNumbers,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -899,7 +900,11 @@ private fun TasbihBeadRingButton(
         }
 
         Text(
-            text = if (hapticEnabled) "اهتزاز لمسي عند كل حبة وتنبيه بالاهتزاز عند كل مرحلة (33)" else "الاهتزاز متوقف (يمكنك تفعيله من الأعلى)",
+            text = when {
+                !hapticEnabled -> "الاهتزاز متوقف (يمكنك تفعيله من الأعلى)"
+                stageInfo != null -> "اهتزاز لمسي عند كل حبة وتنبيه بالاهتزاز عند كل مرحلة (33)"
+                else -> "اهتزاز لمسي خفيف مع كل تسبيحة"
+            },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center

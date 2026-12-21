@@ -101,9 +101,9 @@ object AdhkariNotifications {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(openPending)
-            .addAction(0, "إغفاء 15د", buildSnoozeActionPendingIntent(context, period, 15, notifId, 1))
-            .addAction(0, "إغفاء 30د", buildSnoozeActionPendingIntent(context, period, 30, notifId, 2))
-            .addAction(0, "إغفاء ساعة", buildSnoozeActionPendingIntent(context, period, 60, notifId, 3))
+            .addAction(0, "غفوة 15د", buildSnoozeActionPendingIntent(context, period, 15, notifId, 1))
+            .addAction(0, "غفوة 30د", buildSnoozeActionPendingIntent(context, period, 30, notifId, 2))
+            .addAction(0, "غفوة ساعة", buildSnoozeActionPendingIntent(context, period, 60, notifId, 3))
 
         runCatching {
             NotificationManagerCompat.from(context).notify(notifId, builder.build())
