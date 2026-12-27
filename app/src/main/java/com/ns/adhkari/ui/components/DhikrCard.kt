@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -104,9 +105,11 @@ fun DhikrCard(
     onTapCount: () -> Unit,
     onShareClick: () -> Unit,
     modifier: Modifier = Modifier,
-    isPagerCard: Boolean = false
+    isPagerCard: Boolean = false,
+    onUndoCount: (() -> Unit)? = null
 ) {
     val isDone = remaining <= 0
+    val canUndo = onUndoCount != null && remaining < item.targetCount
     val targetProgress = if (item.targetCount > 0) {
         ((item.targetCount - remaining).toFloat() / item.targetCount.toFloat()).coerceIn(0f, 1f)
     } else 1f
@@ -175,6 +178,24 @@ fun DhikrCard(
 
                 Spacer(modifier = Modifier.width(4.dp))
 
+                AnimatedVisibility(
+                    visible = canUndo,
+                    enter = fadeIn(animationSpec = tween(160)),
+                    exit = fadeOut(animationSpec = tween(120))
+                ) {
+                    IconButton(
+                        onClick = { onUndoCount?.invoke() },
+                        modifier = Modifier.testTag("dhikr_undo_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.Undo,
+                            contentDescription = "تراجع",
+                            tint = if (isDone) doneMuted else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
                 IconButton(
                     onClick = onShareClick,
                     modifier = Modifier.testTag("dhikr_share_${item.id}")
@@ -195,8 +216,10 @@ fun DhikrCard(
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
                         .clickable(
-                            enabled = !isDone,
-                            onClick = onTapCount
+                            enabled = !isDone || onUndoCount != null,
+                            onClick = {
+                                if (isDone) onUndoCount?.invoke() else onTapCount()
+                            }
                         )
                         .testTag("dhikr_counter_${item.id}"),
                     contentAlignment = Alignment.Center
@@ -212,7 +235,7 @@ fun DhikrCard(
                     if (isDone) {
                         Icon(
                             imageVector = Icons.Filled.Check,
-                            contentDescription = "مكتمل",
+                            contentDescription = if (onUndoCount != null) "مكتمل — اضغط للتراجع" else "مكتمل",
                             tint = doneAccent,
                             modifier = Modifier.size(24.dp)
                         )

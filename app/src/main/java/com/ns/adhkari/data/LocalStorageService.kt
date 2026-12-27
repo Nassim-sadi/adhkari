@@ -72,6 +72,8 @@ class LocalStorageService(private val context: Context) {
 
         val REMINDERS_JSON = stringPreferencesKey("reminders_json")
         val MINI_ROTATION_INDEX = intPreferencesKey("mini_rotation_index")
+        val MINI_SHUFFLE_DECK_JSON = stringPreferencesKey("mini_shuffle_deck_json")
+        val MINI_LAST_INDEX = intPreferencesKey("mini_last_index")
         val TASBIH_JSON = stringPreferencesKey("tasbih_json")
         val OVERLAY_QUEUE_JSON = stringPreferencesKey("overlay_queue_json")
         val OVERLAY_DRAIN_AT = stringPreferencesKey("overlay_drain_at_millis")
@@ -84,6 +86,43 @@ class LocalStorageService(private val context: Context) {
         private const val OVERLAY_QUEUE_MAX_AGE_MS = 12L * 60 * 60 * 1000
         private const val MAX_BACKUP_CHARS = 2 * 1024 * 1024
         const val OVERLAY_DRAIN_DELAY_MS = 3L * 60 * 1000
+
+        internal data class MiniDeckStep(
+            val chosen: Int,
+            val remainingDeck: List<Int>
+        )
+
+        /**
+         * Pops the next index from a shuffled non-repeating deck.
+         * Reshuffles when empty or invalid for [listSize], and avoids repeating
+         * [lastIndex] back-to-back across cycle boundaries when [listSize] > 1.
+         */
+        internal fun nextMiniDeckStep(
+            listSize: Int,
+            currentDeck: List<Int>,
+            lastIndex: Int?,
+            random: kotlin.random.Random = kotlin.random.Random.Default
+        ): MiniDeckStep {
+            if (listSize <= 0) return MiniDeckStep(0, emptyList())
+            if (listSize == 1) return MiniDeckStep(0, emptyList())
+
+            val validDeck = currentDeck.filter { it in 0 until listSize }.distinct()
+            val deck = if (validDeck.isNotEmpty()) {
+                validDeck.toMutableList()
+            } else {
+                val fresh = (0 until listSize).shuffled(random).toMutableList()
+                if (lastIndex != null && fresh.first() == lastIndex) {
+                    val swapIdx = 1 + random.nextInt(fresh.size - 1)
+                    val tmp = fresh[0]
+                    fresh[0] = fresh[swapIdx]
+                    fresh[swapIdx] = tmp
+                }
+                fresh
+            }
+
+            val chosen = deck.removeAt(0)
+            return MiniDeckStep(chosen = chosen, remainingDeck = deck)
+        }
     }
 
     data class PersistedSnapshot(
@@ -351,11 +390,33 @@ class LocalStorageService(private val context: Context) {
         if (listSize <= 0) return 0
         var chosen = 0
         context.adhkariDataStore.edit { prefs ->
-            val current = prefs[Keys.MINI_ROTATION_INDEX] ?: 0
-            chosen = current % listSize
-            prefs[Keys.MINI_ROTATION_INDEX] = (current + 1) % listSize
+            val currentDeck = decodeIntList(prefs[Keys.MINI_SHUFFLE_DECK_JSON])
+            val lastIndex = prefs[Keys.MINI_LAST_INDEX]
+            val step = nextMiniDeckStep(listSize, currentDeck, lastIndex)
+            chosen = step.chosen
+            prefs[Keys.MINI_SHUFFLE_DECK_JSON] = encodeIntList(step.remainingDeck)
+            prefs[Keys.MINI_LAST_INDEX] = step.chosen
+            prefs.remove(Keys.MINI_ROTATION_INDEX)
         }
         return chosen
+    }
+
+    private fun encodeIntList(items: List<Int>): String {
+        val arr = JSONArray()
+        items.forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    private fun decodeIntList(json: String?): List<Int> {
+        if (json.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    add(arr.getInt(i))
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     // ── Overlay popup queue (locked-screen deferral) ───────────────────────────

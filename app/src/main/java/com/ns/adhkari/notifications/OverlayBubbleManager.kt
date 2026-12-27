@@ -15,6 +15,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -22,7 +23,11 @@ import androidx.core.content.res.ResourcesCompat
 import com.ns.adhkari.R
 import com.ns.adhkari.model.ArabicFontChoice
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 import kotlin.math.abs
 
 /**
@@ -33,9 +38,94 @@ object OverlayBubbleManager {
 
     private const val TAG = "OverlayBubbleManager"
     private const val AUTO_DISMISS_MS = 25_000L
+    private const val FULLSCREEN_PROBE_TIMEOUT_MS = 450L
     private val mainHandler = Handler(Looper.getMainLooper())
     private var currentView: View? = null
     private var autoDismissRunnable: Runnable? = null
+
+    /**
+     * Checks whether the foreground app appears to be in fullscreen/immersive mode
+     * (status bar hidden) using a transient, zero-opacity, non-touchable overlay probe.
+     * Requires zero extra permissions and fails open (returns false) on timeout or OEM error.
+     */
+    @SuppressLint("RtlHardcoded")
+    suspend fun isFullscreenActiveAsync(context: Context): Boolean {
+        val appContext = context.applicationContext
+        if (!PermissionHealthHelper.canDrawOverlays(appContext)) return false
+        return withTimeoutOrNull(FULLSCREEN_PROBE_TIMEOUT_MS) {
+            withContext(Dispatchers.Main.immediate) {
+                suspendCancellableCoroutine { cont ->
+                    val finished = AtomicBoolean(false)
+                    val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+                    if (wm == null) {
+                        cont.resume(false)
+                        return@suspendCancellableCoroutine
+                    }
+
+                    val probeView = View(appContext).apply {
+                        alpha = 0f
+                        isClickable = false
+                        isFocusable = false
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }
+
+                    fun finish(isFullscreen: Boolean) {
+                        if (finished.compareAndSet(false, true)) {
+                            runCatching { wm.removeViewImmediate(probeView) }
+                            if (cont.isActive) {
+                                cont.resume(isFullscreen)
+                            }
+                        }
+                    }
+
+                    probeView.setOnApplyWindowInsetsListener { _, insets ->
+                        val isFullscreen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            !insets.isVisible(WindowInsets.Type.statusBars())
+                        } else {
+                            @Suppress("DEPRECATION")
+                            insets.systemWindowInsetTop == 0
+                        }
+                        finish(isFullscreen)
+                        insets
+                    }
+
+                    val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        WindowManager.LayoutParams.TYPE_PHONE
+                    }
+
+                    val probeParams = WindowManager.LayoutParams(
+                        1,
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        windowType,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        PixelFormat.TRANSLUCENT
+                    ).apply {
+                        gravity = Gravity.TOP or Gravity.LEFT
+                        alpha = 0f
+                    }
+
+                    cont.invokeOnCancellation {
+                        if (finished.compareAndSet(false, true)) {
+                            mainHandler.post { runCatching { wm.removeViewImmediate(probeView) } }
+                        }
+                    }
+
+                    runCatching {
+                        wm.addView(probeView, probeParams)
+                        probeView.requestApplyInsets()
+                    }.onFailure { error ->
+                        Log.w(TAG, "Fullscreen probe failed; allowing overlay", error)
+                        finish(false)
+                    }
+                }
+            }
+        } ?: false
+    }
 
     /**
      * Suspends until the overlay view has actually been added on the main thread, returning true

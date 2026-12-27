@@ -367,6 +367,69 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun undoDhikr(period: AdhkarPeriod, item: DhikrItem) {
+        val today = DailyResetCalculator.logicalDateFor()
+        var updatedProgressToSave: DailySessionProgress? = null
+
+        pendingProgressWrites.incrementAndGet()
+        _uiState.update { state ->
+            updatedProgressToSave = null
+            val progress = normalizedProgressForToday(state.progress, today)
+            val items = if (period == AdhkarPeriod.MORNING) state.morningItems else state.eveningItems
+            val wasComplete = if (period == AdhkarPeriod.MORNING) progress.morningCompleted else progress.eveningCompleted
+            val baseMap = if (wasComplete) {
+                items.associate { it.id to 0 }
+            } else {
+                if (period == AdhkarPeriod.MORNING) progress.morningRemaining else progress.eveningRemaining
+            }
+            val updatedMap = SessionTracker.incrementItem(item, baseMap)
+            if (updatedMap == baseMap && !wasComplete) {
+                return@update state
+            }
+            val nextProgress = when (period) {
+                AdhkarPeriod.MORNING -> progress.copy(
+                    morningRemaining = updatedMap,
+                    morningCompleted = if (wasComplete && updatedMap != baseMap) false else progress.morningCompleted
+                )
+                AdhkarPeriod.EVENING -> progress.copy(
+                    eveningRemaining = updatedMap,
+                    eveningCompleted = if (wasComplete && updatedMap != baseMap) false else progress.eveningCompleted
+                )
+            }
+            if (nextProgress == progress) {
+                return@update state
+            }
+            updatedProgressToSave = nextProgress
+            buildUpdatedUiState(
+                base = state,
+                morning = state.morningItems,
+                evening = state.eveningItems,
+                today = today,
+                settings = state.settings,
+                streak = state.streakState,
+                progress = nextProgress,
+                reminders = state.reminderConfig,
+                tasbih = state.tasbihState
+            )
+        }
+
+        if (updatedProgressToSave == null) {
+            pendingProgressWrites.decrementAndGet()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                progressWriteMutex.withLock {
+                    storage.saveProgress(_uiState.value.progress)
+                }
+                scheduleAlarmSync()
+                scheduleWidgetUpdate(immediate = true)
+            } finally {
+                pendingProgressWrites.decrementAndGet()
+            }
+        }
+    }
+
     private fun applySessionMutation(
         period: AdhkarPeriod,
         mutateMap: (List<DhikrItem>, Map<String, Int>) -> Map<String, Int>
@@ -546,6 +609,15 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         applyCategoryMutation(category) { SessionTracker.markItemDone(item, it) }
     }
 
+    fun undoCategoryDhikr(category: AdhkarCategory, item: DhikrItem) {
+        _uiState.update { state ->
+            val baseMap = if (state.activeCategory == category) state.categoryRemaining else emptyMap()
+            val updatedMap = SessionTracker.incrementItem(item, baseMap)
+            if (updatedMap == baseMap) return@update state
+            state.copy(activeCategory = category, categoryRemaining = updatedMap)
+        }
+    }
+
     private fun applyCategoryMutation(
         category: AdhkarCategory,
         mutateMap: (Map<String, Int>) -> Map<String, Int>
@@ -639,6 +711,15 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
 
     fun markSalatDhikrDone(salat: SalatType, item: DhikrItem) {
         applySalatMutation(salat) { SessionTracker.markItemDone(item, it) }
+    }
+
+    fun undoSalatDhikr(salat: SalatType, item: DhikrItem) {
+        _uiState.update { state ->
+            val baseMap = if (state.activeSalat == salat) state.salatRemaining else emptyMap()
+            val updatedMap = SessionTracker.incrementItem(item, baseMap)
+            if (updatedMap == baseMap) return@update state
+            state.copy(activeSalat = salat, salatRemaining = updatedMap)
+        }
     }
 
     private fun applySalatMutation(
@@ -787,6 +868,14 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             }
         } else {
             pendingProgressWrites.decrementAndGet()
+        }
+    }
+
+    fun undoRecoveryDhikr(item: DhikrItem) {
+        _uiState.update { state ->
+            val updatedMap = SessionTracker.incrementItem(item, state.recoveryRemaining)
+            if (updatedMap == state.recoveryRemaining) return@update state
+            state.copy(recoveryRemaining = updatedMap)
         }
     }
 

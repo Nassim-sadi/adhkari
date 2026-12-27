@@ -104,6 +104,7 @@ fun ReaderScreen(
     onDismissCelebration: () -> Unit,
     onClearCelebration: () -> Unit = {},
     onTapItem: (DhikrItem) -> Unit,
+    onUndoItem: (DhikrItem) -> Unit = {},
     onMarkItemDone: (DhikrItem) -> Unit,
     onMarkRemainingDone: () -> Unit,
     onResetSession: () -> Unit,
@@ -231,6 +232,7 @@ fun ReaderScreen(
     val currentAutoAdvance by rememberUpdatedState(settings.autoAdvanceOnComplete)
     val currentHapticEnabled by rememberUpdatedState(settings.hapticOnTap)
     val currentOnTapItem by rememberUpdatedState(onTapItem)
+    val currentOnUndoItem by rememberUpdatedState(onUndoItem)
     val currentOnMarkItemDone by rememberUpdatedState(onMarkItemDone)
 
     // Hybrid tracking in Single-Card Swipe mode: swiping deliberately past a 1x item marks it done
@@ -271,6 +273,15 @@ fun ReaderScreen(
                     }
                 }
             }
+        }
+    }
+
+    val handleUndo: (DhikrItem) -> Unit = remember(haptic) {
+        { item ->
+            if (currentHapticEnabled) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            currentOnUndoItem(item)
         }
     }
 
@@ -390,6 +401,9 @@ fun ReaderScreen(
                             val onTapThisCard = remember(index, item.id, handleTap) {
                                 { handleTap(index, item) }
                             }
+                            val onUndoThisCard = remember(item.id, handleUndo) {
+                                { handleUndo(item) }
+                            }
                             val onShareThisCard = remember(item.id, handleShareItem) {
                                 { handleShareItem(item) }
                             }
@@ -398,7 +412,8 @@ fun ReaderScreen(
                                 remaining = rem,
                                 style = cardStyle,
                                 onTapCount = onTapThisCard,
-                                onShareClick = onShareThisCard
+                                onShareClick = onShareThisCard,
+                                onUndoCount = onUndoThisCard
                             )
                         }
 
@@ -452,6 +467,9 @@ fun ReaderScreen(
                             val onTapPageCard = remember(page, item.id, handleTap) {
                                 { handleTap(page, item) }
                             }
+                            val onUndoPageCard = remember(item.id, handleUndo) {
+                                { handleUndo(item) }
+                            }
                             val onSharePageCard = remember(item.id, handleShareItem) {
                                 { handleShareItem(item) }
                             }
@@ -467,7 +485,8 @@ fun ReaderScreen(
                                     style = cardStyle,
                                     onTapCount = onTapPageCard,
                                     onShareClick = onSharePageCard,
-                                    isPagerCard = true
+                                    isPagerCard = true,
+                                    onUndoCount = onUndoPageCard
                                 )
                             }
                         }

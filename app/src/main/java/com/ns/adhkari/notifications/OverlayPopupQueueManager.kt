@@ -22,6 +22,12 @@ object OverlayPopupQueueManager {
         20L * 60 * 1000,
         30L * 60 * 1000
     )
+    private val FULLSCREEN_RETRY_DELAYS_MS = longArrayOf(
+        2L * 60 * 1000,
+        5L * 60 * 1000,
+        10L * 60 * 1000,
+        15L * 60 * 1000
+    )
 
     private val drainMutex = Mutex()
     private val receiverLock = Any()
@@ -29,6 +35,9 @@ object OverlayPopupQueueManager {
 
     internal fun computeLockedRetryDelayMs(retryCount: Int): Long =
         LOCKED_RETRY_DELAYS_MS[retryCount.coerceIn(0, LOCKED_RETRY_DELAYS_MS.lastIndex)]
+
+    internal fun computeFullscreenRetryDelayMs(retryCount: Int): Long =
+        FULLSCREEN_RETRY_DELAYS_MS[retryCount.coerceIn(0, FULLSCREEN_RETRY_DELAYS_MS.lastIndex)]
 
     fun isDeviceLockedOrNotInteractive(context: Context): Boolean {
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
@@ -163,24 +172,30 @@ object OverlayPopupQueueManager {
         }
 
         if (isDeviceLockedOrNotInteractive(appContext)) {
-            syncUnlockReceiver(appContext, shouldListen = true)
-            val (rawRetryAt, rawRetryCount) = storage.getOverlayRetryState()
-            val maxValidRetryAt = now + LOCKED_RETRY_DELAYS_MS.last() + 60_000L
-            val retryAt = if (rawRetryAt > maxValidRetryAt) 0L else rawRetryAt
-            val retryCount = if (rawRetryAt > maxValidRetryAt) 0 else rawRetryCount
-            if (retryAt <= now + 1_000L) {
-                val delayMs = computeLockedRetryDelayMs(retryCount)
-                val nextRetryAt = now + delayMs
-                val nextRetryCount = (retryCount + 1).coerceAtMost(LOCKED_RETRY_DELAYS_MS.lastIndex)
-                storage.setOverlayRetryState(nextRetryAt, nextRetryCount)
-                scheduleDrainAlarm(appContext, nextRetryAt)
-            } else if (forceRescheduleAlarm) {
-                scheduleDrainAlarm(appContext, retryAt)
-            }
+            schedulePendingRetryLocked(
+                appContext = appContext,
+                storage = storage,
+                now = now,
+                forceRescheduleAlarm = forceRescheduleAlarm,
+                maxRetryIndex = LOCKED_RETRY_DELAYS_MS.lastIndex,
+                delayProvider = ::computeLockedRetryDelayMs
+            )
             return false
         }
 
-        // Device is unlocked and interactive; clear locked-retry backoff.
+        if (!forceShowNext && OverlayBubbleManager.isFullscreenActiveAsync(appContext)) {
+            schedulePendingRetryLocked(
+                appContext = appContext,
+                storage = storage,
+                now = now,
+                forceRescheduleAlarm = forceRescheduleAlarm,
+                maxRetryIndex = FULLSCREEN_RETRY_DELAYS_MS.lastIndex,
+                delayProvider = ::computeFullscreenRetryDelayMs
+            )
+            return false
+        }
+
+        // Device is unlocked, interactive, and not fullscreen; clear retry backoff.
         storage.setOverlayRetryState(0L, 0)
 
         val rawNextAt = storage.getOverlayDrainAtMillis()
@@ -233,6 +248,30 @@ object OverlayPopupQueueManager {
             syncUnlockReceiver(appContext, shouldListen = false)
         }
         return shown
+    }
+
+    private suspend fun schedulePendingRetryLocked(
+        appContext: Context,
+        storage: LocalStorageService,
+        now: Long,
+        forceRescheduleAlarm: Boolean,
+        maxRetryIndex: Int,
+        delayProvider: (Int) -> Long
+    ) {
+        syncUnlockReceiver(appContext, shouldListen = true)
+        val (rawRetryAt, rawRetryCount) = storage.getOverlayRetryState()
+        val maxValidRetryAt = now + LOCKED_RETRY_DELAYS_MS.last() + 60_000L
+        val retryAt = if (rawRetryAt > maxValidRetryAt) 0L else rawRetryAt
+        val retryCount = if (rawRetryAt > maxValidRetryAt) 0 else rawRetryCount
+        if (retryAt <= now + 1_000L) {
+            val delayMs = delayProvider(retryCount)
+            val nextRetryAt = now + delayMs
+            val nextRetryCount = (retryCount + 1).coerceAtMost(maxRetryIndex)
+            storage.setOverlayRetryState(nextRetryAt, nextRetryCount)
+            scheduleDrainAlarm(appContext, nextRetryAt)
+        } else if (forceRescheduleAlarm) {
+            scheduleDrainAlarm(appContext, retryAt)
+        }
     }
 
     fun scheduleDrainAlarm(context: Context, triggerAtMillis: Long) {

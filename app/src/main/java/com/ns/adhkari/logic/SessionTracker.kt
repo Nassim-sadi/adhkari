@@ -23,6 +23,17 @@ object SessionTracker {
         }
     }
 
+    fun incrementItem(
+        item: DhikrItem,
+        remainingMap: Map<String, Int>
+    ): Map<String, Int> {
+        val current = remainingFor(item, remainingMap)
+        if (current >= item.targetCount) return remainingMap
+        return remainingMap.toMutableMap().apply {
+            this[item.id] = current + 1
+        }
+    }
+
     fun markItemDone(
         item: DhikrItem,
         remainingMap: Map<String, Int>

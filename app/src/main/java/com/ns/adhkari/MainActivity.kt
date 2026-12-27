@@ -592,6 +592,16 @@ private fun MainContent(
                         }
                     }
                 }
+                val onUndoItem: (com.ns.adhkari.model.DhikrItem) -> Unit = remember(viewModel, isRecovery, salat, category, period) {
+                    { item ->
+                        when {
+                            isRecovery -> viewModel.undoRecoveryDhikr(item)
+                            salat != null -> viewModel.undoSalatDhikr(salat, item)
+                            category != null -> viewModel.undoCategoryDhikr(category, item)
+                            period != null -> viewModel.undoDhikr(period, item)
+                        }
+                    }
+                }
                 val onMarkItemDone: (com.ns.adhkari.model.DhikrItem) -> Unit = remember(viewModel, salat, category, period) {
                     { item ->
                         when {
@@ -635,6 +645,7 @@ private fun MainContent(
                     onDismissCelebration = onDismissCelebration,
                     onClearCelebration = onClearCelebration,
                     onTapItem = onTapItem,
+                    onUndoItem = onUndoItem,
                     onMarkItemDone = onMarkItemDone,
                     onMarkRemainingDone = onMarkRemainingDone,
                     onResetSession = onResetSession,

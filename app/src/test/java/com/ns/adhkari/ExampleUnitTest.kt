@@ -591,4 +591,108 @@ class ExampleUnitTest {
         assertEquals(6, clampedResult.get(Calendar.HOUR_OF_DAY))
         assertEquals(30, clampedResult.get(Calendar.MINUTE))
     }
+
+    @Test
+    fun `session tracker incrementItem undoes taps and clamps at targetCount`() {
+        val multiItem = DhikrItem(
+            id = "test_multi",
+            period = "morning",
+            title = "اختبار",
+            arabic = "سبحان الله",
+            targetCount = 3,
+            sortOrder = 1
+        )
+        val singleItem = multiItem.copy(id = "test_single", targetCount = 1)
+
+        // Fresh untouched items stay at targetCount
+        val initial = SessionTracker.buildInitialRemainingMap(listOf(multiItem, singleItem))
+        assertEquals(initial, SessionTracker.incrementItem(multiItem, initial))
+        assertEquals(initial, SessionTracker.incrementItem(singleItem, initial))
+
+        // Un-complete a 1x dhikr
+        val singleDone = SessionTracker.markItemDone(singleItem, initial)
+        assertEquals(0, SessionTracker.remainingFor(singleItem, singleDone))
+        val singleUndone = SessionTracker.incrementItem(singleItem, singleDone)
+        assertEquals(1, SessionTracker.remainingFor(singleItem, singleUndone))
+
+        // Step back multi-rep dhikr one tap at a time up to targetCount
+        val afterTwo = SessionTracker.decrementItem(multiItem, SessionTracker.decrementItem(multiItem, initial))
+        assertEquals(1, SessionTracker.remainingFor(multiItem, afterTwo))
+        val afterUndo1 = SessionTracker.incrementItem(multiItem, afterTwo)
+        assertEquals(2, SessionTracker.remainingFor(multiItem, afterUndo1))
+        val afterUndo2 = SessionTracker.incrementItem(multiItem, afterUndo1)
+        assertEquals(3, SessionTracker.remainingFor(multiItem, afterUndo2))
+        assertEquals(afterUndo2, SessionTracker.incrementItem(multiItem, afterUndo2))
+    }
+
+    @Test
+    fun `overlay fullscreen retry delays increase and stay bounded`() {
+        val d0 = com.ns.adhkari.notifications.OverlayPopupQueueManager.computeFullscreenRetryDelayMs(0)
+        val d1 = com.ns.adhkari.notifications.OverlayPopupQueueManager.computeFullscreenRetryDelayMs(1)
+        val d2 = com.ns.adhkari.notifications.OverlayPopupQueueManager.computeFullscreenRetryDelayMs(2)
+        val d3 = com.ns.adhkari.notifications.OverlayPopupQueueManager.computeFullscreenRetryDelayMs(3)
+        val d99 = com.ns.adhkari.notifications.OverlayPopupQueueManager.computeFullscreenRetryDelayMs(99)
+
+        assertEquals(2L * 60 * 1000, d0)
+        assertEquals(5L * 60 * 1000, d1)
+        assertEquals(10L * 60 * 1000, d2)
+        assertEquals(15L * 60 * 1000, d3)
+        assertEquals(d3, d99)
+        assertEquals(d0, com.ns.adhkari.notifications.OverlayPopupQueueManager.computeFullscreenRetryDelayMs(-1))
+    }
+
+    @Test
+    fun `miniAdhkar pool is expanded and unique`() {
+        val candidates = listOf(
+            java.io.File("src/main/assets/data/adhkar.json"),
+            java.io.File("app/src/main/assets/data/adhkar.json")
+        )
+        val dataset = com.ns.adhkari.data.AdhkarRepository.parseDataset(candidates.first { it.exists() }.readText())
+        assertTrue(dataset.miniAdhkar.size >= 60)
+        assertEquals(dataset.miniAdhkar.size, dataset.miniAdhkar.toSet().size)
+        assertTrue(dataset.miniAdhkar.all { it.isNotBlank() })
+    }
+
+    @Test
+    fun `nextMiniDeckStep visits every index once per cycle without boundary repeat`() {
+        val rng = kotlin.random.Random(42)
+        val size = 10
+        var deck = emptyList<Int>()
+        var lastIndex: Int? = null
+        val seenCycle1 = mutableListOf<Int>()
+
+        repeat(size) {
+            val step = com.ns.adhkari.data.LocalStorageService.nextMiniDeckStep(
+                listSize = size,
+                currentDeck = deck,
+                lastIndex = lastIndex,
+                random = rng
+            )
+            seenCycle1.add(step.chosen)
+            deck = step.remainingDeck
+            lastIndex = step.chosen
+        }
+        assertEquals(size, seenCycle1.toSet().size)
+        assertTrue(deck.isEmpty())
+
+        // Verify next cycle never starts with the previous cycle's last item
+        val firstOfCycle2 = com.ns.adhkari.data.LocalStorageService.nextMiniDeckStep(
+            listSize = size,
+            currentDeck = deck,
+            lastIndex = lastIndex,
+            random = rng
+        )
+        assertTrue(firstOfCycle2.chosen != lastIndex)
+        assertEquals(size - 1, firstOfCycle2.remainingDeck.size)
+
+        // Handles invalid/out-of-range deck cleanly after dataset resize
+        val resized = com.ns.adhkari.data.LocalStorageService.nextMiniDeckStep(
+            listSize = 5,
+            currentDeck = listOf(99, 100),
+            lastIndex = 2,
+            random = rng
+        )
+        assertTrue(resized.chosen in 0 until 5)
+        assertTrue(resized.chosen != 2)
+    }
 }
