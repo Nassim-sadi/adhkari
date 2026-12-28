@@ -436,6 +436,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     ) {
         val today = DailyResetCalculator.logicalDateFor()
         var completedNowOutcome: StreakEngine.CompletionOutcome? = null
+        var singleDhikrLitStreak = false
         var updatedProgressToSave: DailySessionProgress? = null
         var updatedConfigToSave: ReminderConfig? = null
         var removedSnoozes: List<SnoozeEntry> = emptyList()
@@ -443,6 +444,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         pendingProgressWrites.incrementAndGet()
         _uiState.update { state ->
             completedNowOutcome = null
+            singleDhikrLitStreak = false
             updatedProgressToSave = null
             updatedConfigToSave = null
             removedSnoozes = emptyList()
@@ -457,6 +459,9 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
 
             val wasComplete = if (period == AdhkarPeriod.MORNING) progress.morningCompleted else progress.eveningCompleted
             val isNowComplete = SessionTracker.isSessionComplete(items, updatedMap, wasComplete)
+            val anyItemFinishedNow = items.any { item ->
+                SessionTracker.remainingFor(item, map) > 0 && SessionTracker.remainingFor(item, updatedMap) == 0
+            }
             var nextProgress = when (period) {
                 AdhkarPeriod.MORNING -> progress.copy(morningRemaining = updatedMap)
                 AdhkarPeriod.EVENING -> progress.copy(eveningRemaining = updatedMap)
@@ -480,6 +485,16 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                 )
                 completedNowOutcome = outcome
                 updatedConfigToSave = nextConfig
+            } else if (anyItemFinishedNow) {
+                val litStreak = StreakEngine.onAnyDhikrCompleted(
+                    streakState = state.streakState,
+                    rule = state.settings.streakRule,
+                    todayLogicalDate = today
+                )
+                if (litStreak != null) {
+                    nextStreak = litStreak
+                    singleDhikrLitStreak = true
+                }
             }
             updatedProgressToSave = nextProgress
 
@@ -503,6 +518,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         }
 
         val outcome = completedNowOutcome
+        val litSingle = singleDhikrLitStreak
         val configSnapshot = updatedConfigToSave
         val snoozesToCancel = removedSnoozes
         if (configSnapshot != null) {
@@ -522,9 +538,11 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                             }
                         }
                         scheduleAlarmSync(immediate = true)
+                    } else if (litSingle) {
+                        storage.saveStreak(_uiState.value.streakState)
                     }
                 }
-                scheduleWidgetUpdate(immediate = outcome != null)
+                scheduleWidgetUpdate(immediate = outcome != null || litSingle)
                 if (outcome != null) {
                     playChimeIfEnabled()
                     val doubleToday = progressSnapshot.morningCompleted && progressSnapshot.eveningCompleted
@@ -532,14 +550,16 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                         CelebrationEvent(
                             titleAr = "تقبل الله طاعتك! أتممت ${period.titleAr}",
                             subtitleAr = if (doubleToday) {
-                                "أكملت الصباح والمساء اليوم — شعلتك في أوج تألقها!"
+                                "أكملت الصباح والمساء اليوم — الشعلة المضاعفة في أوج تألقها!"
                             } else {
-                                "بارك الله فيك، استمر على وردك اليومي."
+                                "بارك الله فيك، أكمل الجلسة الثانية لإشعال الشعلة المضاعفة."
                             },
                             streakCount = outcome.updatedStreak.currentStreak,
                             isDoubleToday = doubleToday
                         )
                     )
+                } else if (litSingle) {
+                    _snackbarEvents.emit("اشتعلت شعلتك اليوم! أكمل الصباح والمساء لإشعال الشعلة المضاعفة.")
                 }
             } finally {
                 if (configSnapshot != null) {
@@ -618,14 +638,34 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun persistSingleDhikrStreak(announce: Boolean) {
+        pendingProgressWrites.incrementAndGet()
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                progressWriteMutex.withLock {
+                    storage.saveStreak(_uiState.value.streakState)
+                }
+                scheduleWidgetUpdate(immediate = true)
+                if (announce) {
+                    _snackbarEvents.emit("اشتعلت شعلتك اليوم! أكمل الصباح والمساء لإشعال الشعلة المضاعفة.")
+                }
+            } finally {
+                pendingProgressWrites.decrementAndGet()
+            }
+        }
+    }
+
     private fun applyCategoryMutation(
         category: AdhkarCategory,
         mutateMap: (Map<String, Int>) -> Map<String, Int>
     ) {
+        val today = DailyResetCalculator.logicalDateFor()
         var completedNow = false
         var streakCount = 0
+        var litSingle = false
         _uiState.update { state ->
             completedNow = false
+            litSingle = false
             val items = state.categoryItems[category].orEmpty()
             if (items.isEmpty()) return@update state
             val baseMap = if (state.activeCategory == category) state.categoryRemaining else emptyMap()
@@ -633,9 +673,33 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             if (updatedMap == baseMap) return@update state
             val wasComplete = SessionTracker.isSessionComplete(items, baseMap, alreadyMarkedComplete = false)
             val isNowComplete = SessionTracker.isSessionComplete(items, updatedMap, alreadyMarkedComplete = false)
+            val anyItemFinishedNow = items.any { item ->
+                SessionTracker.remainingFor(item, baseMap) > 0 && SessionTracker.remainingFor(item, updatedMap) == 0
+            }
             completedNow = isNowComplete && !wasComplete
-            streakCount = state.effectiveStreak
-            state.copy(activeCategory = category, categoryRemaining = updatedMap)
+            val litStreak = if (anyItemFinishedNow) {
+                StreakEngine.onAnyDhikrCompleted(state.streakState, state.settings.streakRule, today)
+            } else null
+            val nextStreak = litStreak ?: state.streakState
+            litSingle = litStreak != null
+            val updatedBase = if (litStreak != null) {
+                buildUpdatedUiState(
+                    base = state,
+                    morning = state.morningItems,
+                    evening = state.eveningItems,
+                    today = today,
+                    settings = state.settings,
+                    streak = nextStreak,
+                    progress = normalizedProgressForToday(state.progress, today),
+                    reminders = state.reminderConfig,
+                    tasbih = state.tasbihState
+                )
+            } else state
+            streakCount = updatedBase.effectiveStreak
+            updatedBase.copy(activeCategory = category, categoryRemaining = updatedMap)
+        }
+        if (litSingle) {
+            persistSingleDhikrStreak(announce = !completedNow)
         }
         if (completedNow) {
             playChimeIfEnabled()
@@ -653,10 +717,13 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun markCategoryRemainingDone(category: AdhkarCategory) {
+        val today = DailyResetCalculator.logicalDateFor()
         var completedNow = false
         var streakCount = 0
+        var litSingle = false
         _uiState.update { state ->
             completedNow = false
+            litSingle = false
             val items = state.categoryItems[category].orEmpty()
             if (items.isEmpty()) return@update state
             val baseMap = if (state.activeCategory == category) state.categoryRemaining else emptyMap()
@@ -664,8 +731,28 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             val updatedMap = SessionTracker.markAllRemainingDone(items, baseMap)
             if (updatedMap == baseMap && state.activeCategory == category) return@update state
             completedNow = !wasComplete
-            streakCount = state.effectiveStreak
-            state.copy(activeCategory = category, categoryRemaining = updatedMap)
+            val litStreak = if (completedNow) {
+                StreakEngine.onAnyDhikrCompleted(state.streakState, state.settings.streakRule, today)
+            } else null
+            litSingle = litStreak != null
+            val updatedBase = if (litStreak != null) {
+                buildUpdatedUiState(
+                    base = state,
+                    morning = state.morningItems,
+                    evening = state.eveningItems,
+                    today = today,
+                    settings = state.settings,
+                    streak = litStreak,
+                    progress = normalizedProgressForToday(state.progress, today),
+                    reminders = state.reminderConfig,
+                    tasbih = state.tasbihState
+                )
+            } else state
+            streakCount = updatedBase.effectiveStreak
+            updatedBase.copy(activeCategory = category, categoryRemaining = updatedMap)
+        }
+        if (litSingle) {
+            persistSingleDhikrStreak(announce = false)
         }
         if (completedNow) {
             playChimeIfEnabled()
@@ -726,10 +813,13 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         salat: SalatType,
         mutateMap: (Map<String, Int>) -> Map<String, Int>
     ) {
+        val today = DailyResetCalculator.logicalDateFor()
         var completedNow = false
         var streakCount = 0
+        var litSingle = false
         _uiState.update { state ->
             completedNow = false
+            litSingle = false
             val items = state.salatItems[salat].orEmpty()
             if (items.isEmpty()) return@update state
             val baseMap = if (state.activeSalat == salat) state.salatRemaining else emptyMap()
@@ -737,9 +827,33 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             if (updatedMap == baseMap) return@update state
             val wasComplete = SessionTracker.isSessionComplete(items, baseMap, alreadyMarkedComplete = false)
             val isNowComplete = SessionTracker.isSessionComplete(items, updatedMap, alreadyMarkedComplete = false)
+            val anyItemFinishedNow = items.any { item ->
+                SessionTracker.remainingFor(item, baseMap) > 0 && SessionTracker.remainingFor(item, updatedMap) == 0
+            }
             completedNow = isNowComplete && !wasComplete
-            streakCount = state.effectiveStreak
-            state.copy(activeSalat = salat, salatRemaining = updatedMap)
+            val litStreak = if (anyItemFinishedNow) {
+                StreakEngine.onAnyDhikrCompleted(state.streakState, state.settings.streakRule, today)
+            } else null
+            val nextStreak = litStreak ?: state.streakState
+            litSingle = litStreak != null
+            val updatedBase = if (litStreak != null) {
+                buildUpdatedUiState(
+                    base = state,
+                    morning = state.morningItems,
+                    evening = state.eveningItems,
+                    today = today,
+                    settings = state.settings,
+                    streak = nextStreak,
+                    progress = normalizedProgressForToday(state.progress, today),
+                    reminders = state.reminderConfig,
+                    tasbih = state.tasbihState
+                )
+            } else state
+            streakCount = updatedBase.effectiveStreak
+            updatedBase.copy(activeSalat = salat, salatRemaining = updatedMap)
+        }
+        if (litSingle) {
+            persistSingleDhikrStreak(announce = !completedNow)
         }
         if (completedNow) {
             playChimeIfEnabled()
@@ -757,10 +871,13 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun markSalatRemainingDone(salat: SalatType) {
+        val today = DailyResetCalculator.logicalDateFor()
         var completedNow = false
         var streakCount = 0
+        var litSingle = false
         _uiState.update { state ->
             completedNow = false
+            litSingle = false
             val items = state.salatItems[salat].orEmpty()
             if (items.isEmpty()) return@update state
             val baseMap = if (state.activeSalat == salat) state.salatRemaining else emptyMap()
@@ -768,8 +885,28 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             val updatedMap = SessionTracker.markAllRemainingDone(items, baseMap)
             if (updatedMap == baseMap && state.activeSalat == salat) return@update state
             completedNow = !wasComplete
-            streakCount = state.effectiveStreak
-            state.copy(activeSalat = salat, salatRemaining = updatedMap)
+            val litStreak = if (completedNow) {
+                StreakEngine.onAnyDhikrCompleted(state.streakState, state.settings.streakRule, today)
+            } else null
+            litSingle = litStreak != null
+            val updatedBase = if (litStreak != null) {
+                buildUpdatedUiState(
+                    base = state,
+                    morning = state.morningItems,
+                    evening = state.eveningItems,
+                    today = today,
+                    settings = state.settings,
+                    streak = litStreak,
+                    progress = normalizedProgressForToday(state.progress, today),
+                    reminders = state.reminderConfig,
+                    tasbih = state.tasbihState
+                )
+            } else state
+            streakCount = updatedBase.effectiveStreak
+            updatedBase.copy(activeSalat = salat, salatRemaining = updatedMap)
+        }
+        if (litSingle) {
+            persistSingleDhikrStreak(announce = false)
         }
         if (completedNow) {
             playChimeIfEnabled()

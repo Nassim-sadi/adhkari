@@ -695,4 +695,72 @@ class ExampleUnitTest {
         assertTrue(resized.chosen in 0 until 5)
         assertTrue(resized.chosen != 2)
     }
+
+    @Test
+    fun `one dhikr streak rule lights flame once and upgrades to double flame on both sessions`() {
+        val yesterday = "2026-12-14"
+        val today = "2026-12-15"
+        val initial = StreakState(currentStreak = 3, bestStreak = 5, lastActiveLogicalDate = yesterday)
+
+        // Ignored under stricter rules
+        assertEquals(null, StreakEngine.onAnyDhikrCompleted(initial, StreakRule.ONE_SESSION, today))
+        assertEquals(null, StreakEngine.onAnyDhikrCompleted(initial, StreakRule.BOTH_SESSIONS, today))
+
+        // Lights flame on first completed dhikr
+        val lit = StreakEngine.onAnyDhikrCompleted(initial, StreakRule.ONE_DHIKR, today)
+        assertEquals(4, lit?.currentStreak)
+        assertEquals(today, lit?.lastActiveLogicalDate)
+
+        // Calling again on the same day does not double-increment
+        assertEquals(null, StreakEngine.onAnyDhikrCompleted(lit!!, StreakRule.ONE_DHIKR, today))
+
+        // Backward clock jump is safely ignored
+        val future = StreakState(currentStreak = 4, bestStreak = 5, lastActiveLogicalDate = "2026-12-20")
+        assertEquals(null, StreakEngine.onAnyDhikrCompleted(future, StreakRule.ONE_DHIKR, today))
+
+        // Finishing Morning session keeps streak at 4 and shows HAPPY_FLAME
+        val morningOutcome = StreakEngine.onSessionCompleted(
+            streakState = lit,
+            progress = DailySessionProgress(logicalDate = today),
+            period = AdhkarPeriod.MORNING,
+            rule = StreakRule.ONE_DHIKR,
+            todayLogicalDate = today
+        )
+        assertFalse(morningOutcome.streakIncremented)
+        assertEquals(4, morningOutcome.updatedStreak.currentStreak)
+        val afterMorning = StreakEngine.evaluateCompanion(
+            morningOutcome.updatedStreak,
+            morningOutcome.updatedProgress,
+            StreakRule.ONE_DHIKR,
+            today
+        )
+        assertEquals(CompanionMood.HAPPY_FLAME, afterMorning.mood)
+        assertFalse(afterMorning.isDoubleActiveToday)
+
+        // Finishing Evening session ignites Double Flame (SUPER_FLAME) without double-counting streak
+        val eveningOutcome = StreakEngine.onSessionCompleted(
+            streakState = morningOutcome.updatedStreak,
+            progress = morningOutcome.updatedProgress,
+            period = AdhkarPeriod.EVENING,
+            rule = StreakRule.ONE_DHIKR,
+            todayLogicalDate = today
+        )
+        assertFalse(eveningOutcome.streakIncremented)
+        assertEquals(4, eveningOutcome.updatedStreak.currentStreak)
+        val afterBoth = StreakEngine.evaluateCompanion(
+            eveningOutcome.updatedStreak,
+            eveningOutcome.updatedProgress,
+            StreakRule.ONE_DHIKR,
+            today
+        )
+        assertEquals(CompanionMood.SUPER_FLAME, afterBoth.mood)
+        assertTrue(afterBoth.isDoubleActiveToday)
+
+        // Verify StreakRule parsing and default
+        assertEquals(StreakRule.ONE_DHIKR, StreakRule.fromId("one_dhikr"))
+        assertEquals(StreakRule.ONE_SESSION, StreakRule.fromId("one_session"))
+        assertEquals(StreakRule.BOTH_SESSIONS, StreakRule.fromId("both_sessions"))
+        assertEquals(StreakRule.ONE_DHIKR, StreakRule.fromId(null))
+        assertEquals(StreakRule.ONE_DHIKR, StreakRule.fromId("unknown"))
+    }
 }

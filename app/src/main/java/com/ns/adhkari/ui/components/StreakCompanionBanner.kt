@@ -325,8 +325,48 @@ fun CompanionIllustration(
 
             when (mood) {
                 CompanionMood.SUPER_FLAME, CompanionMood.HAPPY_FLAME -> {
-                    val scale = if (mood == CompanionMood.SUPER_FLAME) 1.08f else 0.94f
-                    val outerColor = if (mood == CompanionMood.SUPER_FLAME) {
+                    val isDouble = mood == CompanionMood.SUPER_FLAME
+                    val scale = if (isDouble) 1.06f else 0.94f
+                    if (isDouble) {
+                        // Radiant golden aura behind twin flames
+                        drawCircle(
+                            color = Color(0xFFFBBF24).copy(alpha = 0.22f + (pulseValue() - 0.5f) * 0.08f),
+                            radius = w * 0.44f,
+                            center = Offset(cx, h * 0.54f)
+                        )
+                        // Left secondary flame tongue
+                        auxPath.rewind()
+                        auxPath.moveTo(w * 0.22f, h * 0.22f - flicker * 0.8f)
+                        auxPath.cubicTo(
+                            w * 0.42f, h * 0.44f,
+                            w * 0.44f, h * 0.82f,
+                            w * 0.24f, h * 0.82f
+                        )
+                        auxPath.cubicTo(
+                            w * 0.05f, h * 0.82f,
+                            w * 0.06f, h * 0.46f,
+                            w * 0.22f, h * 0.22f - flicker * 0.8f
+                        )
+                        auxPath.close()
+                        drawPath(auxPath, Color(0xFFEA580C))
+
+                        // Right secondary flame tongue
+                        auxPath.rewind()
+                        auxPath.moveTo(w * 0.78f, h * 0.22f + flicker * 0.8f)
+                        auxPath.cubicTo(
+                            w * 0.94f, h * 0.46f,
+                            w * 0.95f, h * 0.82f,
+                            w * 0.76f, h * 0.82f
+                        )
+                        auxPath.cubicTo(
+                            w * 0.56f, h * 0.82f,
+                            w * 0.58f, h * 0.44f,
+                            w * 0.78f, h * 0.22f + flicker * 0.8f
+                        )
+                        auxPath.close()
+                        drawPath(auxPath, Color(0xFFEA580C))
+                    }
+                    val outerColor = if (isDouble) {
                         Color(0xFFF59E0B)
                     } else {
                         Color(0xFFFB923C)
@@ -347,11 +387,11 @@ fun CompanionIllustration(
                     drawPath(flamePath, outerColor)
 
                     innerPath.rewind()
-                    innerPath.moveTo(cx, h * 0.36f + flicker * 0.6f)
+                    innerPath.moveTo(cx, h * (if (isDouble) 0.30f else 0.36f) + flicker * 0.6f)
                     innerPath.cubicTo(w * 0.70f, h * 0.56f, w * 0.68f, h * 0.84f, cx, h * 0.84f)
-                    innerPath.cubicTo(w * 0.32f, h * 0.84f, w * 0.30f, h * 0.56f, cx, h * 0.36f + flicker * 0.6f)
+                    innerPath.cubicTo(w * 0.32f, h * 0.84f, w * 0.30f, h * 0.56f, cx, h * (if (isDouble) 0.30f else 0.36f) + flicker * 0.6f)
                     innerPath.close()
-                    drawPath(innerPath, Color(0xFFFEF08A))
+                    drawPath(innerPath, if (isDouble) Color(0xFFFDE047) else Color(0xFFFEF08A))
 
                     drawCircle(Color(0xFF451A03), radius = w * 0.038f, center = Offset(w * 0.40f, h * 0.62f))
                     drawCircle(Color(0xFF451A03), radius = w * 0.038f, center = Offset(w * 0.60f, h * 0.62f))

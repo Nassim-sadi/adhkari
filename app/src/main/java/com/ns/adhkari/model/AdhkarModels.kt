@@ -99,6 +99,11 @@ enum class ThemeChoice(val id: String, val displayNameAr: String) {
 }
 
 enum class StreakRule(val id: String, val displayNameAr: String, val descriptionAr: String) {
+    ONE_DHIKR(
+        id = "one_dhikr",
+        displayNameAr = "ذِكر واحد يومياً (موصى به)",
+        descriptionAr = "يكفي إتمام ذِكر واحد لحفظ السلسلة، وإتمام الصباح والمساء معاً يشعل الشعلة المضاعفة."
+    ),
     ONE_SESSION(
         id = "one_session",
         displayNameAr = "جلسة واحدة يومياً",
@@ -112,7 +117,7 @@ enum class StreakRule(val id: String, val displayNameAr: String, val description
 
     companion object {
         fun fromId(id: String?): StreakRule =
-            entries.firstOrNull { it.id == id } ?: ONE_SESSION
+            entries.firstOrNull { it.id == id } ?: ONE_DHIKR
     }
 }
 
@@ -256,7 +261,7 @@ data class AppSettings(
     val autoAdvanceOnComplete: Boolean = true,
     val hapticOnTap: Boolean = true,
     val completionChime: Boolean = true,
-    val streakRule: StreakRule = StreakRule.ONE_SESSION,
+    val streakRule: StreakRule = StreakRule.ONE_DHIKR,
     val themeChoice: ThemeChoice = ThemeChoice.SYSTEM,
     val preferredViewMode: ReaderViewMode = ReaderViewMode.VERTICAL_LIST,
     val onboardingCompleted: Boolean = false

@@ -24,7 +24,7 @@ object StreakEngine {
         val anyDoneToday = todayProgress.morningCompleted || todayProgress.eveningCompleted
 
         val activeToday = when (rule) {
-            StreakRule.ONE_SESSION -> anyDoneToday || streakState.lastActiveLogicalDate == todayLogicalDate
+            StreakRule.ONE_DHIKR, StreakRule.ONE_SESSION -> anyDoneToday || streakState.lastActiveLogicalDate == todayLogicalDate
             StreakRule.BOTH_SESSIONS -> bothDoneToday || streakState.lastActiveLogicalDate == todayLogicalDate
         }
 
@@ -34,7 +34,7 @@ object StreakEngine {
                     mood = CompanionMood.SUPER_FLAME,
                     daysMissed = 0,
                     isDoubleActiveToday = true,
-                    headlineAr = "ما شاء الله! شعلة اليوم مكتملة",
+                    headlineAr = "ما شاء الله! الشعلة المضاعفة مشتعلة",
                     subtitleAr = "أتممت أذكار الصباح والمساء اليوم، بارك الله في يومك.",
                     canStartQuickRecovery = false
                 )
@@ -46,8 +46,10 @@ object StreakEngine {
                     headlineAr = "شعلتك متقدة اليوم",
                     subtitleAr = if (rule == StreakRule.BOTH_SESSIONS && !bothDoneToday) {
                         "أكملت جلسة واحدة، وبقيت الجلسة الثانية لإتمام اليوم."
+                    } else if (!anyDoneToday) {
+                        "واصل القراءة — أكمل الصباح والمساء معاً لإشعال الشعلة المضاعفة."
                     } else {
-                        "حافظت على وردك اليوم، وأكمل الجلسة الثانية لشعلة مضاعفة."
+                        "حافظت على وردك اليوم، وأكمل الجلسة الثانية للشعلة المضاعفة."
                     },
                     canStartQuickRecovery = false
                 )
@@ -169,7 +171,7 @@ object StreakEngine {
         val bothDone = updatedProgress.morningCompleted && updatedProgress.eveningCompleted
 
         val qualifiesForDay = when (rule) {
-            StreakRule.ONE_SESSION -> updatedProgress.morningCompleted || updatedProgress.eveningCompleted
+            StreakRule.ONE_DHIKR, StreakRule.ONE_SESSION -> updatedProgress.morningCompleted || updatedProgress.eveningCompleted
             StreakRule.BOTH_SESSIONS -> bothDone
         }
 
@@ -236,6 +238,33 @@ object StreakEngine {
         if (gapDays != null && gapDays <= 0) {
             return streakState
         }
+        val newCount = if (gapDays != null && gapDays in 1..2 && streakState.currentStreak > 0) {
+            streakState.currentStreak + 1
+        } else {
+            1
+        }
+        return streakState.copy(
+            currentStreak = newCount,
+            bestStreak = max(streakState.bestStreak, newCount),
+            lastActiveLogicalDate = todayLogicalDate
+        )
+    }
+
+    /**
+     * Lights today's flame when any single dhikr item is completed under [StreakRule.ONE_DHIKR].
+     * Returns the updated [StreakState] if the streak incremented today, or null if no change.
+     */
+    fun onAnyDhikrCompleted(
+        streakState: StreakState,
+        rule: StreakRule,
+        todayLogicalDate: String
+    ): StreakState? {
+        if (rule != StreakRule.ONE_DHIKR) return null
+        if (streakState.lastActiveLogicalDate == todayLogicalDate) return null
+        val gapDays = streakState.lastActiveLogicalDate?.let {
+            DailyResetCalculator.daysBetween(it, todayLogicalDate)
+        }
+        if (gapDays != null && gapDays < 0) return null
         val newCount = if (gapDays != null && gapDays in 1..2 && streakState.currentStreak > 0) {
             streakState.currentStreak + 1
         } else {
