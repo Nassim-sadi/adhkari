@@ -4,15 +4,118 @@ import com.ns.adhkari.model.AdhkarPeriod
 import com.ns.adhkari.model.CompanionMood
 import com.ns.adhkari.model.CompanionStatus
 import com.ns.adhkari.model.DailySessionProgress
+import com.ns.adhkari.model.DayActivity
+import com.ns.adhkari.model.DayActivityLevel
+import com.ns.adhkari.model.StreakRevertSnapshot
 import com.ns.adhkari.model.StreakRule
 import com.ns.adhkari.model.StreakState
+import java.util.Calendar
+import java.util.Locale
 import kotlin.math.max
 
 /**
  * Pure domain state machine for streak calculation, 7-day progressive companion mood,
- * double-count protection, and instant recovery.
+ * double-count protection, history/milestones, single-dhikr undo revert, and instant recovery.
  */
 object StreakEngine {
+
+    val MILESTONES = listOf(7, 30, 100)
+    private const val MAX_HISTORY_DATES = 400
+
+    private fun recordDate(existing: Set<String>, date: String): Set<String> {
+        if (date in existing && existing.size <= MAX_HISTORY_DATES) return existing
+        val updated = (existing + date).sortedDescending().take(MAX_HISTORY_DATES).toSet()
+        return updated
+    }
+
+    fun earnedMilestones(bestStreak: Int): List<Int> = MILESTONES.filter { bestStreak >= it }
+
+    fun nextMilestone(currentStreak: Int): Int? = MILESTONES.firstOrNull { currentStreak < it }
+
+    fun lastSevenDays(
+        streakState: StreakState,
+        todayProgress: DailySessionProgress,
+        todayLogicalDate: String
+    ): List<DayActivity> {
+        val inferredActive = if (
+            streakState.activeHistoryDates.isEmpty() &&
+            streakState.lastActiveLogicalDate != null &&
+            streakState.currentStreak > 0
+        ) {
+            val backfillCount = streakState.currentStreak.coerceAtMost(7)
+            (0 until backfillCount).map { daysBack ->
+                DailyResetCalculator.previousLogicalDate(streakState.lastActiveLogicalDate, daysBack)
+            }.toSet()
+        } else {
+            emptySet()
+        }
+
+        val activeDates = streakState.activeHistoryDates + inferredActive
+        val doubleDates = streakState.doubleHistoryDates
+        val bothDoneToday = todayProgress.logicalDate == todayLogicalDate &&
+            todayProgress.morningCompleted && todayProgress.eveningCompleted
+
+        return (6 downTo 0).map { daysBack ->
+            val date = DailyResetCalculator.previousLogicalDate(todayLogicalDate, daysBack)
+            val isToday = daysBack == 0
+            val isDouble = date in doubleDates ||
+                streakState.lastDoubleLogicalDate == date ||
+                (isToday && bothDoneToday)
+            val isActive = isDouble ||
+                date in activeDates ||
+                streakState.lastActiveLogicalDate == date
+            val level = when {
+                isDouble -> DayActivityLevel.DOUBLE
+                isActive -> DayActivityLevel.ACTIVE
+                else -> DayActivityLevel.NONE
+            }
+            DayActivity(
+                logicalDate = date,
+                labelAr = shortArabicWeekday(date),
+                level = level,
+                isToday = isToday
+            )
+        }
+    }
+
+    private fun shortArabicWeekday(logicalDate: String): String {
+        val parts = logicalDate.split("-")
+        val cal = Calendar.getInstance(Locale.US).apply {
+            clear()
+            set(
+                parts.getOrNull(0)?.toIntOrNull() ?: 2026,
+                (parts.getOrNull(1)?.toIntOrNull() ?: 1) - 1,
+                parts.getOrNull(2)?.toIntOrNull() ?: 1,
+                12, 0, 0
+            )
+        }
+        return when (cal.get(Calendar.DAY_OF_WEEK)) {
+            Calendar.SATURDAY -> "س"
+            Calendar.SUNDAY -> "ح"
+            Calendar.MONDAY -> "ن"
+            Calendar.TUESDAY -> "ث"
+            Calendar.WEDNESDAY -> "ر"
+            Calendar.THURSDAY -> "خ"
+            Calendar.FRIDAY -> "ج"
+            else -> "•"
+        }
+    }
+
+    fun canRevertSingleDhikr(
+        snapshot: StreakRevertSnapshot?,
+        sourceKey: String,
+        todayLogicalDate: String,
+        progress: DailySessionProgress,
+        anyOtherItemDone: Boolean
+    ): Boolean {
+        if (snapshot == null) return false
+        if (snapshot.todayLogicalDate != todayLogicalDate) return false
+        if (snapshot.sourceKey != sourceKey) return false
+        if (progress.logicalDate == todayLogicalDate && (progress.morningCompleted || progress.eveningCompleted)) {
+            return false
+        }
+        return !anyOtherItemDone
+    }
 
     fun evaluateCompanion(
         streakState: StreakState,
@@ -180,10 +283,20 @@ object StreakEngine {
         }
 
         val newDoubleDate = if (bothDone) todayLogicalDate else streakState.lastDoubleLogicalDate
+        val nextDoubleHistory = if (bothDone) {
+            recordDate(streakState.doubleHistoryDates, todayLogicalDate)
+        } else {
+            streakState.doubleHistoryDates
+        }
+        val nextActiveHistory = recordDate(streakState.activeHistoryDates, todayLogicalDate)
 
         if (alreadyActiveToday) {
             return CompletionOutcome(
-                updatedStreak = streakState.copy(lastDoubleLogicalDate = newDoubleDate),
+                updatedStreak = streakState.copy(
+                    lastDoubleLogicalDate = newDoubleDate,
+                    activeHistoryDates = nextActiveHistory,
+                    doubleHistoryDates = nextDoubleHistory
+                ),
                 updatedProgress = updatedProgress.copy(
                     morningCountedForStreak = updatedProgress.morningCompleted,
                     eveningCountedForStreak = updatedProgress.eveningCompleted
@@ -212,7 +325,9 @@ object StreakEngine {
             currentStreak = newCount,
             bestStreak = max(streakState.bestStreak, newCount),
             lastActiveLogicalDate = todayLogicalDate,
-            lastDoubleLogicalDate = newDoubleDate
+            lastDoubleLogicalDate = newDoubleDate,
+            activeHistoryDates = nextActiveHistory,
+            doubleHistoryDates = nextDoubleHistory
         )
 
         return CompletionOutcome(
@@ -246,7 +361,8 @@ object StreakEngine {
         return streakState.copy(
             currentStreak = newCount,
             bestStreak = max(streakState.bestStreak, newCount),
-            lastActiveLogicalDate = todayLogicalDate
+            lastActiveLogicalDate = todayLogicalDate,
+            activeHistoryDates = recordDate(streakState.activeHistoryDates, todayLogicalDate)
         )
     }
 
@@ -273,7 +389,8 @@ object StreakEngine {
         return streakState.copy(
             currentStreak = newCount,
             bestStreak = max(streakState.bestStreak, newCount),
-            lastActiveLogicalDate = todayLogicalDate
+            lastActiveLogicalDate = todayLogicalDate,
+            activeHistoryDates = recordDate(streakState.activeHistoryDates, todayLogicalDate)
         )
     }
 }

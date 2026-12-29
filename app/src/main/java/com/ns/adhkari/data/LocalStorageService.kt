@@ -22,6 +22,7 @@ import com.ns.adhkari.model.ReaderViewMode
 import com.ns.adhkari.model.ReminderConfig
 import com.ns.adhkari.model.ReminderSlot
 import com.ns.adhkari.model.SnoozeEntry
+import com.ns.adhkari.model.StreakRevertSnapshot
 import com.ns.adhkari.model.StreakRule
 import com.ns.adhkari.model.StreakState
 import com.ns.adhkari.model.TasbihPreset
@@ -61,6 +62,9 @@ class LocalStorageService(private val context: Context) {
         val STREAK_BEST = intPreferencesKey("streak_best")
         val STREAK_LAST_ACTIVE = stringPreferencesKey("streak_last_active")
         val STREAK_LAST_DOUBLE = stringPreferencesKey("streak_last_double")
+        val STREAK_ACTIVE_HISTORY_JSON = stringPreferencesKey("streak_active_history_json")
+        val STREAK_DOUBLE_HISTORY_JSON = stringPreferencesKey("streak_double_history_json")
+        val STREAK_REVERT_JSON = stringPreferencesKey("streak_revert_json")
 
         val PROGRESS_LOGICAL_DATE = stringPreferencesKey("progress_logical_date")
         val PROGRESS_MORNING_MAP = stringPreferencesKey("progress_morning_map")
@@ -164,7 +168,9 @@ class LocalStorageService(private val context: Context) {
         currentStreak = prefs[Keys.STREAK_CURRENT] ?: 0,
         bestStreak = prefs[Keys.STREAK_BEST] ?: 0,
         lastActiveLogicalDate = prefs[Keys.STREAK_LAST_ACTIVE],
-        lastDoubleLogicalDate = prefs[Keys.STREAK_LAST_DOUBLE]
+        lastDoubleLogicalDate = prefs[Keys.STREAK_LAST_DOUBLE],
+        activeHistoryDates = decodeStringSet(prefs[Keys.STREAK_ACTIVE_HISTORY_JSON]),
+        doubleHistoryDates = decodeStringSet(prefs[Keys.STREAK_DOUBLE_HISTORY_JSON])
     )
 
     private fun readRawProgress(prefs: Preferences): RawProgressSlice = RawProgressSlice(
@@ -352,6 +358,78 @@ class LocalStorageService(private val context: Context) {
         } else {
             prefs.remove(Keys.STREAK_LAST_DOUBLE)
         }
+        prefs[Keys.STREAK_ACTIVE_HISTORY_JSON] = encodeStringSet(streak.activeHistoryDates)
+        prefs[Keys.STREAK_DOUBLE_HISTORY_JSON] = encodeStringSet(streak.doubleHistoryDates)
+    }
+
+    suspend fun getStreakRevertSnapshot(): StreakRevertSnapshot? =
+        decodeStreakRevert(context.adhkariDataStore.data.first()[Keys.STREAK_REVERT_JSON])
+
+    suspend fun saveStreakRevertSnapshot(snapshot: StreakRevertSnapshot?) {
+        context.adhkariDataStore.edit { prefs ->
+            if (snapshot == null) {
+                prefs.remove(Keys.STREAK_REVERT_JSON)
+            } else {
+                prefs[Keys.STREAK_REVERT_JSON] = encodeStreakRevert(snapshot)
+            }
+        }
+    }
+
+    private fun encodeStringSet(items: Set<String>): String {
+        val arr = JSONArray()
+        items.sortedDescending().forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    private fun decodeStringSet(json: String?): Set<String> {
+        if (json.isNullOrBlank()) return emptySet()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i)
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    private fun encodeStreakRevert(snapshot: StreakRevertSnapshot): String {
+        val prev = snapshot.previousStreak
+        return JSONObject().apply {
+            put("todayLogicalDate", snapshot.todayLogicalDate)
+            put("sourceKey", snapshot.sourceKey)
+            put("currentStreak", prev.currentStreak)
+            put("bestStreak", prev.bestStreak)
+            prev.lastActiveLogicalDate?.let { put("lastActiveLogicalDate", it) }
+            prev.lastDoubleLogicalDate?.let { put("lastDoubleLogicalDate", it) }
+            put("activeHistoryDates", JSONArray(prev.activeHistoryDates.sortedDescending()))
+            put("doubleHistoryDates", JSONArray(prev.doubleHistoryDates.sortedDescending()))
+        }.toString()
+    }
+
+    private fun decodeStreakRevert(json: String?): StreakRevertSnapshot? {
+        if (json.isNullOrBlank()) return null
+        return runCatching {
+            val obj = JSONObject(json)
+            val today = obj.optString("todayLogicalDate")
+            val sourceKey = obj.optString("sourceKey")
+            if (today.isBlank() || sourceKey.isBlank()) return null
+            val activeArr = obj.optJSONArray("activeHistoryDates")
+            val doubleArr = obj.optJSONArray("doubleHistoryDates")
+            StreakRevertSnapshot(
+                todayLogicalDate = today,
+                sourceKey = sourceKey,
+                previousStreak = StreakState(
+                    currentStreak = obj.optInt("currentStreak", 0),
+                    bestStreak = obj.optInt("bestStreak", 0),
+                    lastActiveLogicalDate = obj.optString("lastActiveLogicalDate").ifBlank { null },
+                    lastDoubleLogicalDate = obj.optString("lastDoubleLogicalDate").ifBlank { null },
+                    activeHistoryDates = decodeStringSet(activeArr?.toString()),
+                    doubleHistoryDates = decodeStringSet(doubleArr?.toString())
+                )
+            )
+        }.getOrNull()
     }
 
     suspend fun saveReminderConfig(config: ReminderConfig) {
@@ -595,6 +673,8 @@ class LocalStorageService(private val context: Context) {
                 put("bestStreak", streak.bestStreak)
                 streak.lastActiveLogicalDate?.let { put("lastActiveLogicalDate", it) }
                 streak.lastDoubleLogicalDate?.let { put("lastDoubleLogicalDate", it) }
+                put("activeHistoryDates", JSONArray(streak.activeHistoryDates.sortedDescending()))
+                put("doubleHistoryDates", JSONArray(streak.doubleHistoryDates.sortedDescending()))
             }
         )
         root.put("reminders", JSONObject(encodeReminderConfig(reminders)))
@@ -623,7 +703,9 @@ class LocalStorageService(private val context: Context) {
                 currentStreak = current,
                 bestStreak = best,
                 lastActiveLogicalDate = st.optString("lastActiveLogicalDate").ifBlank { null },
-                lastDoubleLogicalDate = st.optString("lastDoubleLogicalDate").ifBlank { null }
+                lastDoubleLogicalDate = st.optString("lastDoubleLogicalDate").ifBlank { null },
+                activeHistoryDates = decodeStringSet(st.optJSONArray("activeHistoryDates")?.toString()),
+                doubleHistoryDates = decodeStringSet(st.optJSONArray("doubleHistoryDates")?.toString())
             )
         } else null
         val parsedReminders = if (hasReminders) {

@@ -763,4 +763,117 @@ class ExampleUnitTest {
         assertEquals(StreakRule.ONE_DHIKR, StreakRule.fromId(null))
         assertEquals(StreakRule.ONE_DHIKR, StreakRule.fromId("unknown"))
     }
+
+    @Test
+    fun `streak seven day history supports active double and empty history backfill`() {
+        val today = "2026-12-15"
+        val streakWithHistory = StreakState(
+            currentStreak = 4,
+            bestStreak = 12,
+            lastActiveLogicalDate = today,
+            lastDoubleLogicalDate = "2026-12-14",
+            activeHistoryDates = setOf("2026-12-12", "2026-12-13", "2026-12-14", today),
+            doubleHistoryDates = setOf("2026-12-14")
+        )
+        val days = StreakEngine.lastSevenDays(
+            streakState = streakWithHistory,
+            todayProgress = DailySessionProgress(logicalDate = today, morningCompleted = true, eveningCompleted = true),
+            todayLogicalDate = today
+        )
+        assertEquals(7, days.size)
+        assertEquals("2026-12-09", days.first().logicalDate)
+        assertEquals(today, days.last().logicalDate)
+        assertTrue(days.last().isToday)
+        assertEquals(com.ns.adhkari.model.DayActivityLevel.NONE, days[0].level)
+        assertEquals(com.ns.adhkari.model.DayActivityLevel.NONE, days[2].level)
+        assertEquals(com.ns.adhkari.model.DayActivityLevel.ACTIVE, days[3].level)
+        assertEquals(com.ns.adhkari.model.DayActivityLevel.ACTIVE, days[4].level)
+        assertEquals(com.ns.adhkari.model.DayActivityLevel.DOUBLE, days[5].level)
+        assertEquals(com.ns.adhkari.model.DayActivityLevel.DOUBLE, days[6].level)
+
+        // Backfill from lastActiveLogicalDate + currentStreak when activeHistoryDates is empty
+        val legacyStreak = StreakState(
+            currentStreak = 3,
+            bestStreak = 3,
+            lastActiveLogicalDate = "2026-12-14"
+        )
+        val legacyDays = StreakEngine.lastSevenDays(
+            streakState = legacyStreak,
+            todayProgress = DailySessionProgress(logicalDate = today),
+            todayLogicalDate = today
+        )
+        assertEquals(7, legacyDays.size)
+        assertEquals(com.ns.adhkari.model.DayActivityLevel.NONE, legacyDays[2].level)
+        assertEquals(com.ns.adhkari.model.DayActivityLevel.ACTIVE, legacyDays[3].level)
+        assertEquals(com.ns.adhkari.model.DayActivityLevel.ACTIVE, legacyDays[4].level)
+        assertEquals(com.ns.adhkari.model.DayActivityLevel.ACTIVE, legacyDays[5].level)
+        assertEquals(com.ns.adhkari.model.DayActivityLevel.NONE, legacyDays[6].level)
+    }
+
+    @Test
+    fun `streak milestones compute earned and next targets accurately`() {
+        assertEquals(emptyList<Int>(), StreakEngine.earnedMilestones(0))
+        assertEquals(listOf(7), StreakEngine.earnedMilestones(7))
+        assertEquals(listOf(7, 30), StreakEngine.earnedMilestones(45))
+        assertEquals(listOf(7, 30, 100), StreakEngine.earnedMilestones(120))
+
+        assertEquals(7, StreakEngine.nextMilestone(0))
+        assertEquals(30, StreakEngine.nextMilestone(7))
+        assertEquals(100, StreakEngine.nextMilestone(30))
+        assertEquals(null, StreakEngine.nextMilestone(100))
+    }
+
+    @Test
+    fun `single dhikr undo revert only fires when exact first item is undone alone`() {
+        val today = "2026-12-15"
+        val prev = StreakState(currentStreak = 3, bestStreak = 5, lastActiveLogicalDate = "2026-12-14")
+        val snap = com.ns.adhkari.model.StreakRevertSnapshot(
+            todayLogicalDate = today,
+            sourceKey = "morning:ayat_al_kursi",
+            previousStreak = prev
+        )
+        val emptyProgress = DailySessionProgress(logicalDate = today)
+
+        assertTrue(StreakEngine.canRevertSingleDhikr(snap, "morning:ayat_al_kursi", today, emptyProgress, anyOtherItemDone = false))
+        assertFalse(StreakEngine.canRevertSingleDhikr(null, "morning:ayat_al_kursi", today, emptyProgress, anyOtherItemDone = false))
+        assertFalse(StreakEngine.canRevertSingleDhikr(snap, "morning:other", today, emptyProgress, anyOtherItemDone = false))
+        assertFalse(StreakEngine.canRevertSingleDhikr(snap, "morning:ayat_al_kursi", "2026-12-16", emptyProgress, anyOtherItemDone = false))
+        assertFalse(StreakEngine.canRevertSingleDhikr(snap, "morning:ayat_al_kursi", today, emptyProgress, anyOtherItemDone = true))
+        assertFalse(
+            StreakEngine.canRevertSingleDhikr(
+                snap,
+                "morning:ayat_al_kursi",
+                today,
+                DailySessionProgress(logicalDate = today, morningCompleted = true),
+                anyOtherItemDone = false
+            )
+        )
+    }
+
+    @Test
+    fun `secondary categories are expanded without duplicates or invalid characters`() {
+        val candidates = listOf(
+            java.io.File("src/main/assets/data/adhkar.json"),
+            java.io.File("app/src/main/assets/data/adhkar.json")
+        )
+        val dataset = com.ns.adhkari.data.AdhkarRepository.parseDataset(candidates.first { it.exists() }.readText())
+        val waking = dataset.items.filter { it.period == "waking" }
+        val sleep = dataset.items.filter { it.period == "sleep" }
+        val duas = dataset.items.filter { it.period == "duas" }
+
+        assertTrue("Expected >= 7 waking items, got ${waking.size}", waking.size >= 7)
+        assertTrue("Expected >= 12 sleep items, got ${sleep.size}", sleep.size >= 12)
+        assertTrue("Expected >= 14 duas items, got ${duas.size}", duas.size >= 14)
+
+        val allIds = dataset.items.map { it.id }
+        assertEquals(allIds.size, allIds.toSet().size)
+
+        val tashkeelRegex = Regex("[\\u064B-\\u065F\\u0670]")
+        val arabicIndicDigits = Regex("[\\u0660-\\u0669]")
+        (waking + sleep + duas).forEach { item ->
+            assertFalse("${item.id} arabicPlain contains tashkeel", tashkeelRegex.containsMatchIn(item.arabicPlain))
+            assertFalse("${item.id} contains Arabic-Indic digit", arabicIndicDigits.containsMatchIn(item.arabic) || arabicIndicDigits.containsMatchIn(item.arabicPlain))
+            assertFalse("${item.id} contains bare end-of-ayah mark", item.arabic.contains('\u06DD') || item.arabicPlain.contains('\u06DD'))
+        }
+    }
 }

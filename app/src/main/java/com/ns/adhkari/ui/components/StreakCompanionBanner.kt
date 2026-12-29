@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,9 +25,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -47,10 +50,15 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ns.adhkari.logic.StreakEngine
 import com.ns.adhkari.model.CompanionMood
 import com.ns.adhkari.model.CompanionStatus
+import com.ns.adhkari.model.DayActivity
+import com.ns.adhkari.model.DayActivityLevel
 import com.ns.adhkari.model.SessionStatus
 import com.ns.adhkari.model.StreakState
 import com.ns.adhkari.ui.theme.AdhkariThemeTokens
@@ -65,6 +73,7 @@ fun StreakCompanionBanner(
     eveningStatus: SessionStatus,
     onStartRecovery: () -> Unit,
     modifier: Modifier = Modifier,
+    lastSevenDays: List<DayActivity> = emptyList(),
     animate: Boolean = false
 ) {
     val tokens = AdhkariThemeTokens.colors
@@ -194,6 +203,15 @@ fun StreakCompanionBanner(
                     )
                 }
 
+                if (lastSevenDays.isNotEmpty()) {
+                    SevenDayActivityStrip(days = lastSevenDays)
+                }
+
+                MilestoneBadgesRow(
+                    effectiveStreak = effectiveStreak,
+                    bestStreak = bestStreak
+                )
+
                 if (companionStatus.canStartQuickRecovery) {
                     FilledTonalButton(
                         onClick = onStartRecovery,
@@ -213,6 +231,176 @@ fun StreakCompanionBanner(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("إشعال الشعلة السريع (3 أذكار فقط)")
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SevenDayActivityStrip(
+    days: List<DayActivity>,
+    modifier: Modifier = Modifier
+) {
+    val tokens = AdhkariThemeTokens.colors
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("streak_seven_day_strip"),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            days.forEach { day ->
+                val stateDesc = when (day.level) {
+                    DayActivityLevel.DOUBLE -> "شعلة مضاعفة"
+                    DayActivityLevel.ACTIVE -> "مكتمل"
+                    DayActivityLevel.NONE -> "غير مكتمل"
+                }
+                val bgColor = when (day.level) {
+                    DayActivityLevel.DOUBLE -> tokens.companionGold
+                    DayActivityLevel.ACTIVE -> tokens.companionEmber
+                    DayActivityLevel.NONE -> MaterialTheme.colorScheme.surface
+                }
+                val borderColor = when {
+                    day.isToday && day.level == DayActivityLevel.DOUBLE -> MaterialTheme.colorScheme.onSurface
+                    day.isToday -> MaterialTheme.colorScheme.primary
+                    day.level == DayActivityLevel.NONE -> tokens.cardBorder
+                    else -> Color.Transparent
+                }
+                val borderWidth = if (day.isToday) 2.dp else 1.dp
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics {
+                            contentDescription = "${if (day.isToday) "اليوم " else ""}${day.labelAr}: $stateDesc"
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(bgColor)
+                            .then(
+                                if (borderColor != Color.Transparent) {
+                                    Modifier.border(borderWidth, borderColor, CircleShape)
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when (day.level) {
+                            DayActivityLevel.DOUBLE -> Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = Color(0xFF451A03),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            DayActivityLevel.ACTIVE -> Icon(
+                                imageVector = Icons.Filled.LocalFireDepartment,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            DayActivityLevel.NONE -> Unit
+                        }
+                    }
+                    Text(
+                        text = day.labelAr,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (day.isToday) FontWeight.Bold else FontWeight.Medium,
+                        color = if (day.isToday) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MilestoneBadgesRow(
+    effectiveStreak: Int,
+    bestStreak: Int,
+    modifier: Modifier = Modifier
+) {
+    val tokens = AdhkariThemeTokens.colors
+    val nextMilestone = remember(effectiveStreak) { StreakEngine.nextMilestone(effectiveStreak) }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("streak_milestone_badges"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        StreakEngine.MILESTONES.forEach { milestone ->
+            val earned = bestStreak >= milestone
+            val isNext = !earned && milestone == nextMilestone
+            val label = when (milestone) {
+                7 -> "7 أيام"
+                30 -> "30 يوماً"
+                100 -> "100 يوم"
+                else -> "$milestone"
+            }
+            val bgColor = when {
+                earned -> tokens.companionGold.copy(alpha = 0.16f)
+                isNext -> MaterialTheme.colorScheme.surface
+                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+            }
+            val border = when {
+                earned -> BorderStroke(1.dp, tokens.companionGold.copy(alpha = 0.6f))
+                isNext -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                else -> BorderStroke(1.dp, tokens.cardBorder)
+            }
+            val iconTint = when {
+                earned -> tokens.companionGold
+                isNext -> MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
+                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+            }
+            val textColor = when {
+                earned -> MaterialTheme.colorScheme.onSurface
+                isNext -> MaterialTheme.colorScheme.onSurface
+                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+            }
+
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("streak_milestone_$milestone"),
+                shape = RoundedCornerShape(12.dp),
+                color = bgColor,
+                border = border
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                ) {
+                    Icon(
+                        imageVector = if (earned) Icons.Filled.EmojiEvents else Icons.Outlined.EmojiEvents,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = if (isNext) "$effectiveStreak/$milestone" else label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (earned || isNext) FontWeight.Bold else FontWeight.Medium,
+                        color = textColor,
+                        maxLines = 1
+                    )
                 }
             }
         }

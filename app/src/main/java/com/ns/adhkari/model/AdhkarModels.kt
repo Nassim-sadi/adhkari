@@ -283,7 +283,9 @@ data class StreakState(
     val currentStreak: Int = 0,
     val bestStreak: Int = 0,
     val lastActiveLogicalDate: String? = null,
-    val lastDoubleLogicalDate: String? = null
+    val lastDoubleLogicalDate: String? = null,
+    val activeHistoryDates: Set<String> = emptySet(),
+    val doubleHistoryDates: Set<String> = emptySet()
 ) {
     companion object {
         fun formatDaysAr(days: Int): String = when (days) {
@@ -295,6 +297,27 @@ data class StreakState(
         }
     }
 }
+
+enum class DayActivityLevel {
+    NONE,
+    ACTIVE,
+    DOUBLE
+}
+
+@Immutable
+data class DayActivity(
+    val logicalDate: String,
+    val labelAr: String,
+    val level: DayActivityLevel,
+    val isToday: Boolean
+)
+
+@Immutable
+data class StreakRevertSnapshot(
+    val todayLogicalDate: String,
+    val sourceKey: String,
+    val previousStreak: StreakState
+)
 
 @Immutable
 data class CompanionStatus(

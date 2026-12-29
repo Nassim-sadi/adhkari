@@ -181,7 +181,8 @@ fun HomeScreen(
                         companionStatus = uiState.companionStatus,
                         morningStatus = uiState.morningStatus,
                         eveningStatus = uiState.eveningStatus,
-                        onStartRecovery = onOpenRecovery
+                        onStartRecovery = onOpenRecovery,
+                        lastSevenDays = uiState.lastSevenDays
                     )
                 }
 

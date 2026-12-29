@@ -26,6 +26,7 @@ import com.ns.adhkari.model.ArabicFontChoice
 import com.ns.adhkari.model.CompanionMood
 import com.ns.adhkari.model.CompanionStatus
 import com.ns.adhkari.model.DailySessionProgress
+import com.ns.adhkari.model.DayActivity
 import com.ns.adhkari.model.DhikrItem
 import com.ns.adhkari.model.ReaderViewMode
 import com.ns.adhkari.model.ReminderConfig
@@ -33,6 +34,7 @@ import com.ns.adhkari.model.ReminderSlot
 import com.ns.adhkari.model.SalatType
 import com.ns.adhkari.model.SessionStatus
 import com.ns.adhkari.model.SnoozeEntry
+import com.ns.adhkari.model.StreakRevertSnapshot
 import com.ns.adhkari.model.StreakRule
 import com.ns.adhkari.model.StreakState
 import com.ns.adhkari.model.TasbihState
@@ -84,6 +86,7 @@ data class AdhkariUiState(
     val settings: AppSettings = AppSettings(),
     val streakState: StreakState = StreakState(),
     val effectiveStreak: Int = 0,
+    val lastSevenDays: List<DayActivity> = emptyList(),
     val progress: DailySessionProgress = DailySessionProgress(DailyResetCalculator.logicalDateFor()),
     val companionStatus: CompanionStatus = CompanionStatus(
         mood = CompanionMood.GRACE_EMBER,
@@ -165,6 +168,9 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     @Volatile
     private var pendingEnableOverlayAfterGrant = false
 
+    @Volatile
+    private var singleDhikrRevertSnapshot: StreakRevertSnapshot? = null
+
     init {
         loadAndObserve()
     }
@@ -179,6 +185,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             val salats = SalatType.entries.associateWith { repository.getItemsForSalat(it) }
             val initialRecoveryRemaining = SessionTracker.buildInitialRemainingMap(recovery)
             val health = PermissionHealthHelper.checkHealth(appContext)
+            singleDhikrRevertSnapshot = storage.getStreakRevertSnapshot()
 
             var itemsLoaded = false
             var startupSideEffectsScheduled = false
@@ -274,6 +281,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             todayLogicalDate = today
         )
         val effectiveStreak = StreakEngine.effectiveStreakCount(streak, today)
+        val lastSevenDays = StreakEngine.lastSevenDays(streak, progress, today)
         val morningStatus = SessionTracker.sessionStatus(
             morning,
             progress.morningRemaining,
@@ -291,6 +299,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             settings = settings,
             streakState = streak,
             effectiveStreak = effectiveStreak,
+            lastSevenDays = lastSevenDays,
             progress = progress,
             companionStatus = companion,
             morningStatus = morningStatus,
@@ -367,13 +376,56 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun hasAnyOtherCompletedDhikr(
+        state: AdhkariUiState,
+        progress: DailySessionProgress,
+        excludeSourceKey: String
+    ): Boolean {
+        state.morningItems.forEach { item ->
+            if ("${AdhkarPeriod.MORNING.key}:${item.id}" != excludeSourceKey &&
+                (progress.morningCompleted || SessionTracker.remainingFor(item, progress.morningRemaining) == 0)
+            ) {
+                return true
+            }
+        }
+        state.eveningItems.forEach { item ->
+            if ("${AdhkarPeriod.EVENING.key}:${item.id}" != excludeSourceKey &&
+                (progress.eveningCompleted || SessionTracker.remainingFor(item, progress.eveningRemaining) == 0)
+            ) {
+                return true
+            }
+        }
+        state.activeCategory?.let { cat ->
+            state.categoryItems[cat].orEmpty().forEach { item ->
+                if ("cat:${cat.key}:${item.id}" != excludeSourceKey &&
+                    SessionTracker.remainingFor(item, state.categoryRemaining) == 0
+                ) {
+                    return true
+                }
+            }
+        }
+        state.activeSalat?.let { salat ->
+            state.salatItems[salat].orEmpty().forEach { item ->
+                if ("salat:${salat.key}:${item.id}" != excludeSourceKey &&
+                    SessionTracker.remainingFor(item, state.salatRemaining) == 0
+                ) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     fun undoDhikr(period: AdhkarPeriod, item: DhikrItem) {
         val today = DailyResetCalculator.logicalDateFor()
+        val sourceKey = "${period.key}:${item.id}"
         var updatedProgressToSave: DailySessionProgress? = null
+        var revertedStreakToSave: StreakState? = null
 
         pendingProgressWrites.incrementAndGet()
         _uiState.update { state ->
             updatedProgressToSave = null
+            revertedStreakToSave = null
             val progress = normalizedProgressForToday(state.progress, today)
             val items = if (period == AdhkarPeriod.MORNING) state.morningItems else state.eveningItems
             val wasComplete = if (period == AdhkarPeriod.MORNING) progress.morningCompleted else progress.eveningCompleted
@@ -399,6 +451,24 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             if (nextProgress == progress) {
                 return@update state
             }
+            val uncompletedItem = SessionTracker.remainingFor(item, baseMap) == 0 &&
+                SessionTracker.remainingFor(item, updatedMap) > 0
+            val nextStreak = if (
+                uncompletedItem &&
+                StreakEngine.canRevertSingleDhikr(
+                    snapshot = singleDhikrRevertSnapshot,
+                    sourceKey = sourceKey,
+                    todayLogicalDate = today,
+                    progress = nextProgress,
+                    anyOtherItemDone = hasAnyOtherCompletedDhikr(state, nextProgress, sourceKey)
+                )
+            ) {
+                val restored = singleDhikrRevertSnapshot!!.previousStreak
+                revertedStreakToSave = restored
+                restored
+            } else {
+                state.streakState
+            }
             updatedProgressToSave = nextProgress
             buildUpdatedUiState(
                 base = state,
@@ -406,7 +476,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                 evening = state.eveningItems,
                 today = today,
                 settings = state.settings,
-                streak = state.streakState,
+                streak = nextStreak,
                 progress = nextProgress,
                 reminders = state.reminderConfig,
                 tasbih = state.tasbihState
@@ -417,13 +487,24 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             pendingProgressWrites.decrementAndGet()
             return
         }
+        val didRevert = revertedStreakToSave != null
+        if (didRevert) {
+            singleDhikrRevertSnapshot = null
+        }
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 progressWriteMutex.withLock {
                     storage.saveProgress(_uiState.value.progress)
+                    if (didRevert) {
+                        storage.saveStreak(_uiState.value.streakState)
+                        storage.saveStreakRevertSnapshot(null)
+                    }
                 }
                 scheduleAlarmSync()
                 scheduleWidgetUpdate(immediate = true)
+                if (didRevert) {
+                    _snackbarEvents.emit("تم التراجع عن ذِكر اليوم — أُعيد ضبط الشعلة.")
+                }
             } finally {
                 pendingProgressWrites.decrementAndGet()
             }
@@ -437,6 +518,8 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         val today = DailyResetCalculator.logicalDateFor()
         var completedNowOutcome: StreakEngine.CompletionOutcome? = null
         var singleDhikrLitStreak = false
+        var newRevertSnapshot: StreakRevertSnapshot? = null
+        var shouldClearRevertSnapshot = false
         var updatedProgressToSave: DailySessionProgress? = null
         var updatedConfigToSave: ReminderConfig? = null
         var removedSnoozes: List<SnoozeEntry> = emptyList()
@@ -445,6 +528,8 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { state ->
             completedNowOutcome = null
             singleDhikrLitStreak = false
+            newRevertSnapshot = null
+            shouldClearRevertSnapshot = false
             updatedProgressToSave = null
             updatedConfigToSave = null
             removedSnoozes = emptyList()
@@ -459,7 +544,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
 
             val wasComplete = if (period == AdhkarPeriod.MORNING) progress.morningCompleted else progress.eveningCompleted
             val isNowComplete = SessionTracker.isSessionComplete(items, updatedMap, wasComplete)
-            val anyItemFinishedNow = items.any { item ->
+            val finishedItemsNow = items.filter { item ->
                 SessionTracker.remainingFor(item, map) > 0 && SessionTracker.remainingFor(item, updatedMap) == 0
             }
             var nextProgress = when (period) {
@@ -485,7 +570,10 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                 )
                 completedNowOutcome = outcome
                 updatedConfigToSave = nextConfig
-            } else if (anyItemFinishedNow) {
+                if (singleDhikrRevertSnapshot != null) {
+                    shouldClearRevertSnapshot = true
+                }
+            } else if (finishedItemsNow.isNotEmpty()) {
                 val litStreak = StreakEngine.onAnyDhikrCompleted(
                     streakState = state.streakState,
                     rule = state.settings.streakRule,
@@ -494,6 +582,17 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                 if (litStreak != null) {
                     nextStreak = litStreak
                     singleDhikrLitStreak = true
+                    if (finishedItemsNow.size == 1 && !hasAnyOtherCompletedDhikr(state, nextProgress, "${period.key}:${finishedItemsNow.first().id}")) {
+                        newRevertSnapshot = StreakRevertSnapshot(
+                            todayLogicalDate = today,
+                            sourceKey = "${period.key}:${finishedItemsNow.first().id}",
+                            previousStreak = state.streakState
+                        )
+                    } else if (singleDhikrRevertSnapshot != null) {
+                        shouldClearRevertSnapshot = true
+                    }
+                } else if (singleDhikrRevertSnapshot != null) {
+                    shouldClearRevertSnapshot = true
                 }
             }
             updatedProgressToSave = nextProgress
@@ -519,6 +618,13 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
 
         val outcome = completedNowOutcome
         val litSingle = singleDhikrLitStreak
+        val revertToSave = newRevertSnapshot
+        val clearRevert = shouldClearRevertSnapshot
+        if (revertToSave != null) {
+            singleDhikrRevertSnapshot = revertToSave
+        } else if (clearRevert) {
+            singleDhikrRevertSnapshot = null
+        }
         val configSnapshot = updatedConfigToSave
         val snoozesToCancel = removedSnoozes
         if (configSnapshot != null) {
@@ -530,6 +636,9 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                     storage.saveProgress(_uiState.value.progress)
                     if (outcome != null && configSnapshot != null) {
                         storage.saveStreak(_uiState.value.streakState)
+                        if (clearRevert) {
+                            storage.saveStreakRevertSnapshot(null)
+                        }
                         AdhkariNotifications.cancelSessionNotification(appContext, period)
                         snoozesToCancel.forEach { NotificationScheduler.cancelSnoozeAlarm(appContext, it) }
                         reminderWriteMutex.withLock {
@@ -540,6 +649,13 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                         scheduleAlarmSync(immediate = true)
                     } else if (litSingle) {
                         storage.saveStreak(_uiState.value.streakState)
+                        if (revertToSave != null) {
+                            storage.saveStreakRevertSnapshot(revertToSave)
+                        } else if (clearRevert) {
+                            storage.saveStreakRevertSnapshot(null)
+                        }
+                    } else if (clearRevert) {
+                        storage.saveStreakRevertSnapshot(null)
                     }
                 }
                 scheduleWidgetUpdate(immediate = outcome != null || litSingle)
@@ -630,25 +746,97 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun undoCategoryDhikr(category: AdhkarCategory, item: DhikrItem) {
+        val today = DailyResetCalculator.logicalDateFor()
+        val sourceKey = "cat:${category.key}:${item.id}"
+        var revertedStreakToSave: StreakState? = null
         _uiState.update { state ->
+            revertedStreakToSave = null
             val baseMap = if (state.activeCategory == category) state.categoryRemaining else emptyMap()
             val updatedMap = SessionTracker.incrementItem(item, baseMap)
             if (updatedMap == baseMap) return@update state
-            state.copy(activeCategory = category, categoryRemaining = updatedMap)
+            val progress = normalizedProgressForToday(state.progress, today)
+            val uncompletedItem = SessionTracker.remainingFor(item, baseMap) == 0 &&
+                SessionTracker.remainingFor(item, updatedMap) > 0
+            val nextStateBase = state.copy(activeCategory = category, categoryRemaining = updatedMap)
+            if (
+                uncompletedItem &&
+                StreakEngine.canRevertSingleDhikr(
+                    snapshot = singleDhikrRevertSnapshot,
+                    sourceKey = sourceKey,
+                    todayLogicalDate = today,
+                    progress = progress,
+                    anyOtherItemDone = hasAnyOtherCompletedDhikr(nextStateBase, progress, sourceKey)
+                )
+            ) {
+                val restored = singleDhikrRevertSnapshot!!.previousStreak
+                revertedStreakToSave = restored
+                buildUpdatedUiState(
+                    base = nextStateBase,
+                    morning = state.morningItems,
+                    evening = state.eveningItems,
+                    today = today,
+                    settings = state.settings,
+                    streak = restored,
+                    progress = progress,
+                    reminders = state.reminderConfig,
+                    tasbih = state.tasbihState
+                )
+            } else {
+                nextStateBase
+            }
+        }
+        if (revertedStreakToSave != null) {
+            singleDhikrRevertSnapshot = null
+            persistStreakRevert()
         }
     }
 
-    private fun persistSingleDhikrStreak(announce: Boolean) {
+    private fun persistSingleDhikrStreak(
+        announce: Boolean,
+        revertSnapshotToSave: StreakRevertSnapshot? = null,
+        clearRevertSnapshot: Boolean = false
+    ) {
         pendingProgressWrites.incrementAndGet()
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 progressWriteMutex.withLock {
                     storage.saveStreak(_uiState.value.streakState)
+                    if (revertSnapshotToSave != null) {
+                        storage.saveStreakRevertSnapshot(revertSnapshotToSave)
+                    } else if (clearRevertSnapshot) {
+                        storage.saveStreakRevertSnapshot(null)
+                    }
                 }
                 scheduleWidgetUpdate(immediate = true)
                 if (announce) {
                     _snackbarEvents.emit("اشتعلت شعلتك اليوم! أكمل الصباح والمساء لإشعال الشعلة المضاعفة.")
                 }
+            } finally {
+                pendingProgressWrites.decrementAndGet()
+            }
+        }
+    }
+
+    private fun clearRevertSnapshotAsync() {
+        if (singleDhikrRevertSnapshot == null) return
+        singleDhikrRevertSnapshot = null
+        viewModelScope.launch(Dispatchers.IO) {
+            progressWriteMutex.withLock {
+                storage.saveStreakRevertSnapshot(null)
+            }
+        }
+    }
+
+    private fun persistStreakRevert() {
+        pendingProgressWrites.incrementAndGet()
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                progressWriteMutex.withLock {
+                    storage.saveStreak(_uiState.value.streakState)
+                    storage.saveStreakRevertSnapshot(null)
+                }
+                scheduleWidgetUpdate(immediate = true)
+                _snackbarEvents.emit("تم التراجع عن ذِكر اليوم — أُعيد ضبط الشعلة.")
             } finally {
                 pendingProgressWrites.decrementAndGet()
             }
@@ -663,9 +851,13 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         var completedNow = false
         var streakCount = 0
         var litSingle = false
+        var newRevertSnapshot: StreakRevertSnapshot? = null
+        var shouldClearRevert = false
         _uiState.update { state ->
             completedNow = false
             litSingle = false
+            newRevertSnapshot = null
+            shouldClearRevert = false
             val items = state.categoryItems[category].orEmpty()
             if (items.isEmpty()) return@update state
             val baseMap = if (state.activeCategory == category) state.categoryRemaining else emptyMap()
@@ -673,15 +865,32 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             if (updatedMap == baseMap) return@update state
             val wasComplete = SessionTracker.isSessionComplete(items, baseMap, alreadyMarkedComplete = false)
             val isNowComplete = SessionTracker.isSessionComplete(items, updatedMap, alreadyMarkedComplete = false)
-            val anyItemFinishedNow = items.any { item ->
+            val finishedItemsNow = items.filter { item ->
                 SessionTracker.remainingFor(item, baseMap) > 0 && SessionTracker.remainingFor(item, updatedMap) == 0
             }
             completedNow = isNowComplete && !wasComplete
-            val litStreak = if (anyItemFinishedNow) {
+            val litStreak = if (finishedItemsNow.isNotEmpty()) {
                 StreakEngine.onAnyDhikrCompleted(state.streakState, state.settings.streakRule, today)
             } else null
             val nextStreak = litStreak ?: state.streakState
             litSingle = litStreak != null
+            val progress = normalizedProgressForToday(state.progress, today)
+            if (finishedItemsNow.isNotEmpty()) {
+                if (litStreak != null && finishedItemsNow.size == 1 && !completedNow) {
+                    val sourceKey = "cat:${category.key}:${finishedItemsNow.first().id}"
+                    if (!hasAnyOtherCompletedDhikr(state, progress, sourceKey)) {
+                        newRevertSnapshot = StreakRevertSnapshot(
+                            todayLogicalDate = today,
+                            sourceKey = sourceKey,
+                            previousStreak = state.streakState
+                        )
+                    } else if (singleDhikrRevertSnapshot != null) {
+                        shouldClearRevert = true
+                    }
+                } else if (singleDhikrRevertSnapshot != null) {
+                    shouldClearRevert = true
+                }
+            }
             val updatedBase = if (litStreak != null) {
                 buildUpdatedUiState(
                     base = state,
@@ -690,7 +899,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                     today = today,
                     settings = state.settings,
                     streak = nextStreak,
-                    progress = normalizedProgressForToday(state.progress, today),
+                    progress = progress,
                     reminders = state.reminderConfig,
                     tasbih = state.tasbihState
                 )
@@ -698,8 +907,25 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             streakCount = updatedBase.effectiveStreak
             updatedBase.copy(activeCategory = category, categoryRemaining = updatedMap)
         }
+        val revertToSave = newRevertSnapshot
+        val clearRevert = shouldClearRevert
+        if (revertToSave != null) {
+            singleDhikrRevertSnapshot = revertToSave
+        } else if (clearRevert) {
+            singleDhikrRevertSnapshot = null
+        }
         if (litSingle) {
-            persistSingleDhikrStreak(announce = !completedNow)
+            persistSingleDhikrStreak(
+                announce = !completedNow,
+                revertSnapshotToSave = revertToSave,
+                clearRevertSnapshot = clearRevert
+            )
+        } else if (clearRevert) {
+            viewModelScope.launch(Dispatchers.IO) {
+                progressWriteMutex.withLock {
+                    storage.saveStreakRevertSnapshot(null)
+                }
+            }
         }
         if (completedNow) {
             playChimeIfEnabled()
@@ -721,9 +947,11 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         var completedNow = false
         var streakCount = 0
         var litSingle = false
+        var shouldClearRevert = false
         _uiState.update { state ->
             completedNow = false
             litSingle = false
+            shouldClearRevert = false
             val items = state.categoryItems[category].orEmpty()
             if (items.isEmpty()) return@update state
             val baseMap = if (state.activeCategory == category) state.categoryRemaining else emptyMap()
@@ -735,6 +963,9 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                 StreakEngine.onAnyDhikrCompleted(state.streakState, state.settings.streakRule, today)
             } else null
             litSingle = litStreak != null
+            if (completedNow && singleDhikrRevertSnapshot != null) {
+                shouldClearRevert = true
+            }
             val updatedBase = if (litStreak != null) {
                 buildUpdatedUiState(
                     base = state,
@@ -751,8 +982,17 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             streakCount = updatedBase.effectiveStreak
             updatedBase.copy(activeCategory = category, categoryRemaining = updatedMap)
         }
+        if (shouldClearRevert) {
+            singleDhikrRevertSnapshot = null
+        }
         if (litSingle) {
-            persistSingleDhikrStreak(announce = false)
+            persistSingleDhikrStreak(announce = false, clearRevertSnapshot = shouldClearRevert)
+        } else if (shouldClearRevert) {
+            viewModelScope.launch(Dispatchers.IO) {
+                progressWriteMutex.withLock {
+                    storage.saveStreakRevertSnapshot(null)
+                }
+            }
         }
         if (completedNow) {
             playChimeIfEnabled()
@@ -801,11 +1041,48 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun undoSalatDhikr(salat: SalatType, item: DhikrItem) {
+        val today = DailyResetCalculator.logicalDateFor()
+        val sourceKey = "salat:${salat.key}:${item.id}"
+        var revertedStreakToSave: StreakState? = null
         _uiState.update { state ->
+            revertedStreakToSave = null
             val baseMap = if (state.activeSalat == salat) state.salatRemaining else emptyMap()
             val updatedMap = SessionTracker.incrementItem(item, baseMap)
             if (updatedMap == baseMap) return@update state
-            state.copy(activeSalat = salat, salatRemaining = updatedMap)
+            val progress = normalizedProgressForToday(state.progress, today)
+            val uncompletedItem = SessionTracker.remainingFor(item, baseMap) == 0 &&
+                SessionTracker.remainingFor(item, updatedMap) > 0
+            val nextStateBase = state.copy(activeSalat = salat, salatRemaining = updatedMap)
+            if (
+                uncompletedItem &&
+                StreakEngine.canRevertSingleDhikr(
+                    snapshot = singleDhikrRevertSnapshot,
+                    sourceKey = sourceKey,
+                    todayLogicalDate = today,
+                    progress = progress,
+                    anyOtherItemDone = hasAnyOtherCompletedDhikr(nextStateBase, progress, sourceKey)
+                )
+            ) {
+                val restored = singleDhikrRevertSnapshot!!.previousStreak
+                revertedStreakToSave = restored
+                buildUpdatedUiState(
+                    base = nextStateBase,
+                    morning = state.morningItems,
+                    evening = state.eveningItems,
+                    today = today,
+                    settings = state.settings,
+                    streak = restored,
+                    progress = progress,
+                    reminders = state.reminderConfig,
+                    tasbih = state.tasbihState
+                )
+            } else {
+                nextStateBase
+            }
+        }
+        if (revertedStreakToSave != null) {
+            singleDhikrRevertSnapshot = null
+            persistStreakRevert()
         }
     }
 
@@ -817,9 +1094,13 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         var completedNow = false
         var streakCount = 0
         var litSingle = false
+        var newRevertSnapshot: StreakRevertSnapshot? = null
+        var shouldClearRevert = false
         _uiState.update { state ->
             completedNow = false
             litSingle = false
+            newRevertSnapshot = null
+            shouldClearRevert = false
             val items = state.salatItems[salat].orEmpty()
             if (items.isEmpty()) return@update state
             val baseMap = if (state.activeSalat == salat) state.salatRemaining else emptyMap()
@@ -827,15 +1108,32 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             if (updatedMap == baseMap) return@update state
             val wasComplete = SessionTracker.isSessionComplete(items, baseMap, alreadyMarkedComplete = false)
             val isNowComplete = SessionTracker.isSessionComplete(items, updatedMap, alreadyMarkedComplete = false)
-            val anyItemFinishedNow = items.any { item ->
+            val finishedItemsNow = items.filter { item ->
                 SessionTracker.remainingFor(item, baseMap) > 0 && SessionTracker.remainingFor(item, updatedMap) == 0
             }
             completedNow = isNowComplete && !wasComplete
-            val litStreak = if (anyItemFinishedNow) {
+            val litStreak = if (finishedItemsNow.isNotEmpty()) {
                 StreakEngine.onAnyDhikrCompleted(state.streakState, state.settings.streakRule, today)
             } else null
             val nextStreak = litStreak ?: state.streakState
             litSingle = litStreak != null
+            val progress = normalizedProgressForToday(state.progress, today)
+            if (finishedItemsNow.isNotEmpty()) {
+                if (litStreak != null && finishedItemsNow.size == 1 && !completedNow) {
+                    val sourceKey = "salat:${salat.key}:${finishedItemsNow.first().id}"
+                    if (!hasAnyOtherCompletedDhikr(state, progress, sourceKey)) {
+                        newRevertSnapshot = StreakRevertSnapshot(
+                            todayLogicalDate = today,
+                            sourceKey = sourceKey,
+                            previousStreak = state.streakState
+                        )
+                    } else if (singleDhikrRevertSnapshot != null) {
+                        shouldClearRevert = true
+                    }
+                } else if (singleDhikrRevertSnapshot != null) {
+                    shouldClearRevert = true
+                }
+            }
             val updatedBase = if (litStreak != null) {
                 buildUpdatedUiState(
                     base = state,
@@ -844,7 +1142,7 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                     today = today,
                     settings = state.settings,
                     streak = nextStreak,
-                    progress = normalizedProgressForToday(state.progress, today),
+                    progress = progress,
                     reminders = state.reminderConfig,
                     tasbih = state.tasbihState
                 )
@@ -852,8 +1150,25 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             streakCount = updatedBase.effectiveStreak
             updatedBase.copy(activeSalat = salat, salatRemaining = updatedMap)
         }
+        val revertToSave = newRevertSnapshot
+        val clearRevert = shouldClearRevert
+        if (revertToSave != null) {
+            singleDhikrRevertSnapshot = revertToSave
+        } else if (clearRevert) {
+            singleDhikrRevertSnapshot = null
+        }
         if (litSingle) {
-            persistSingleDhikrStreak(announce = !completedNow)
+            persistSingleDhikrStreak(
+                announce = !completedNow,
+                revertSnapshotToSave = revertToSave,
+                clearRevertSnapshot = clearRevert
+            )
+        } else if (clearRevert) {
+            viewModelScope.launch(Dispatchers.IO) {
+                progressWriteMutex.withLock {
+                    storage.saveStreakRevertSnapshot(null)
+                }
+            }
         }
         if (completedNow) {
             playChimeIfEnabled()
@@ -875,9 +1190,11 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         var completedNow = false
         var streakCount = 0
         var litSingle = false
+        var shouldClearRevert = false
         _uiState.update { state ->
             completedNow = false
             litSingle = false
+            shouldClearRevert = false
             val items = state.salatItems[salat].orEmpty()
             if (items.isEmpty()) return@update state
             val baseMap = if (state.activeSalat == salat) state.salatRemaining else emptyMap()
@@ -889,6 +1206,9 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
                 StreakEngine.onAnyDhikrCompleted(state.streakState, state.settings.streakRule, today)
             } else null
             litSingle = litStreak != null
+            if (completedNow && singleDhikrRevertSnapshot != null) {
+                shouldClearRevert = true
+            }
             val updatedBase = if (litStreak != null) {
                 buildUpdatedUiState(
                     base = state,
@@ -905,8 +1225,17 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
             streakCount = updatedBase.effectiveStreak
             updatedBase.copy(activeSalat = salat, salatRemaining = updatedMap)
         }
+        if (shouldClearRevert) {
+            singleDhikrRevertSnapshot = null
+        }
         if (litSingle) {
-            persistSingleDhikrStreak(announce = false)
+            persistSingleDhikrStreak(announce = false, clearRevertSnapshot = shouldClearRevert)
+        } else if (shouldClearRevert) {
+            viewModelScope.launch(Dispatchers.IO) {
+                progressWriteMutex.withLock {
+                    storage.saveStreakRevertSnapshot(null)
+                }
+            }
         }
         if (completedNow) {
             playChimeIfEnabled()
@@ -984,11 +1313,16 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         }
         val finalStreak = updatedStreak
         if (completedNow && finalStreak != null) {
+            val hadRevert = singleDhikrRevertSnapshot != null
+            singleDhikrRevertSnapshot = null
             playChimeIfEnabled()
             viewModelScope.launch(Dispatchers.IO) {
                 try {
                     progressWriteMutex.withLock {
                         storage.saveStreak(_uiState.value.streakState)
+                        if (hadRevert) {
+                            storage.saveStreakRevertSnapshot(null)
+                        }
                     }
                     scheduleWidgetUpdate(immediate = true)
                     _celebrationEvents.emit(
@@ -1009,10 +1343,48 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun undoRecoveryDhikr(item: DhikrItem) {
+        val today = DailyResetCalculator.logicalDateFor()
+        val sourceKey = "recovery:${item.id}"
+        var revertedStreakToSave: StreakState? = null
         _uiState.update { state ->
-            val updatedMap = SessionTracker.incrementItem(item, state.recoveryRemaining)
-            if (updatedMap == state.recoveryRemaining) return@update state
-            state.copy(recoveryRemaining = updatedMap)
+            revertedStreakToSave = null
+            val baseMap = state.recoveryRemaining
+            val updatedMap = SessionTracker.incrementItem(item, baseMap)
+            if (updatedMap == baseMap) return@update state
+            val progress = normalizedProgressForToday(state.progress, today)
+            val uncompletedItem = SessionTracker.remainingFor(item, baseMap) == 0 &&
+                SessionTracker.remainingFor(item, updatedMap) > 0
+            val nextStateBase = state.copy(recoveryRemaining = updatedMap)
+            if (
+                uncompletedItem &&
+                StreakEngine.canRevertSingleDhikr(
+                    snapshot = singleDhikrRevertSnapshot,
+                    sourceKey = sourceKey,
+                    todayLogicalDate = today,
+                    progress = progress,
+                    anyOtherItemDone = hasAnyOtherCompletedDhikr(nextStateBase, progress, sourceKey)
+                )
+            ) {
+                val restored = singleDhikrRevertSnapshot!!.previousStreak
+                revertedStreakToSave = restored
+                buildUpdatedUiState(
+                    base = nextStateBase,
+                    morning = state.morningItems,
+                    evening = state.eveningItems,
+                    today = today,
+                    settings = state.settings,
+                    streak = restored,
+                    progress = progress,
+                    reminders = state.reminderConfig,
+                    tasbih = state.tasbihState
+                )
+            } else {
+                nextStateBase
+            }
+        }
+        if (revertedStreakToSave != null) {
+            singleDhikrRevertSnapshot = null
+            persistStreakRevert()
         }
     }
 
@@ -1471,13 +1843,39 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         var completedRoundNow = false
         var stageCompletedNow = false
         var targetCount = 0
+        var litStreakNow = false
         _uiState.update { state ->
+            litStreakNow = false
             val outcome = TasbihEngine.onTap(state.tasbihState, today)
             hapticEnabled = outcome.updatedState.hapticEnabled
             completedRoundNow = outcome.completedRoundNow
             stageCompletedNow = outcome.stageCompletedNow
             targetCount = outcome.updatedState.activePreset.targetCount
-            state.copy(tasbihState = outcome.updatedState)
+            if (completedRoundNow) {
+                val litStreak = StreakEngine.onAnyDhikrCompleted(
+                    streakState = state.streakState,
+                    rule = state.settings.streakRule,
+                    todayLogicalDate = today
+                )
+                if (litStreak != null) {
+                    litStreakNow = true
+                    buildUpdatedUiState(
+                        base = state.copy(tasbihState = outcome.updatedState),
+                        morning = state.morningItems,
+                        evening = state.eveningItems,
+                        today = today,
+                        settings = state.settings,
+                        streak = litStreak,
+                        progress = normalizedProgressForToday(state.progress, today),
+                        reminders = state.reminderConfig,
+                        tasbih = outcome.updatedState
+                    )
+                } else {
+                    state.copy(tasbihState = outcome.updatedState)
+                }
+            } else {
+                state.copy(tasbihState = outcome.updatedState)
+            }
         }
         if (hapticEnabled) {
             triggerTasbihVibration(
@@ -1488,13 +1886,25 @@ class AdhkariViewModel(application: Application) : AndroidViewModel(application)
         if (completedRoundNow) {
             playChimeIfEnabled()
         }
-        saveTasbihAsync(
-            updateWidget = true,
-            immediate = completedRoundNow || stageCompletedNow
-        )
-        if (completedRoundNow) {
+        if (litStreakNow) {
+            singleDhikrRevertSnapshot = null
+            persistSingleDhikrStreak(announce = false, clearRevertSnapshot = true)
+            saveTasbihAsync(updateWidget = false, immediate = true)
             viewModelScope.launch {
-                _snackbarEvents.emit("تقبل الله! أتممت دورة ($targetCount)")
+                _snackbarEvents.emit("تقبل الله! أتممت دورة ($targetCount) واشتعلت شعلتك اليوم!")
+            }
+        } else {
+            if (completedRoundNow) {
+                clearRevertSnapshotAsync()
+            }
+            saveTasbihAsync(
+                updateWidget = true,
+                immediate = completedRoundNow || stageCompletedNow
+            )
+            if (completedRoundNow) {
+                viewModelScope.launch {
+                    _snackbarEvents.emit("تقبل الله! أتممت دورة ($targetCount)")
+                }
             }
         }
     }

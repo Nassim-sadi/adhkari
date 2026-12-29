@@ -68,8 +68,20 @@ class IncrementTasbihWidgetAction : ActionCallback {
         val appContext = context.applicationContext
         val storage = LocalStorageService(appContext)
         val today = DailyResetCalculator.logicalDateFor()
+        var completedRoundNow = false
         storage.updateTasbihState { current ->
-            TasbihEngine.onTap(current, today).updatedState
+            val outcome = TasbihEngine.onTap(current, today)
+            completedRoundNow = outcome.completedRoundNow
+            outcome.updatedState
+        }
+        if (completedRoundNow) {
+            val rule = storage.getSettingsSnapshot().streakRule
+            val streak = storage.getStreakSnapshot()
+            val updatedStreak = StreakEngine.onAnyDhikrCompleted(streak, rule, today)
+            if (updatedStreak != null) {
+                storage.saveStreak(updatedStreak)
+            }
+            storage.saveStreakRevertSnapshot(null)
         }
         AdhkariWidget.refreshNowIfInstalled(appContext)
     }
@@ -104,6 +116,7 @@ class AdhkariWidget : GlanceAppWidget() {
             eveningDone
         )
         val effectiveStreak = StreakEngine.effectiveStreakCount(streak, today)
+        val isDoubleToday = (morningDone && eveningDone) || streak.lastDoubleLogicalDate == today
         val activePreset = tasbih.activePreset
 
         provideContent {
@@ -111,6 +124,7 @@ class AdhkariWidget : GlanceAppWidget() {
                 AdhkariWidgetContent(
                     context = appContext,
                     effectiveStreak = effectiveStreak,
+                    isDoubleToday = isDoubleToday,
                     morningDone = morningDone,
                     eveningDone = eveningDone,
                     morningPercent = (morningFraction * 100).toInt(),
@@ -127,6 +141,7 @@ class AdhkariWidget : GlanceAppWidget() {
     private fun AdhkariWidgetContent(
         context: Context,
         effectiveStreak: Int,
+        isDoubleToday: Boolean,
         morningDone: Boolean,
         eveningDone: Boolean,
         morningPercent: Int,
@@ -146,6 +161,9 @@ class AdhkariWidget : GlanceAppWidget() {
         val goldBg = ColorProvider(day = Color(0xFFFFE8C2), night = Color(0xFF473108))
         val goldText = ColorProvider(day = Color(0xFF78350F), night = Color(0xFFFDE68A))
 
+        val doubleGoldBg = ColorProvider(day = Color(0xFFFDE68A), night = Color(0xFF713F12))
+        val doubleGoldText = ColorProvider(day = Color(0xFF78350F), night = Color(0xFFFEF08A))
+
         val morningIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(AdhkariNotifications.EXTRA_PERIOD, AdhkarPeriod.MORNING.key)
@@ -164,7 +182,7 @@ class AdhkariWidget : GlanceAppWidget() {
                 .clickable(actionStartActivity<MainActivity>()),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Header: App Name & Streak
+            // Header: App Name & Streak (+ Double Flame pill)
             Row(
                 modifier = GlanceModifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -178,16 +196,34 @@ class AdhkariWidget : GlanceAppWidget() {
                     )
                 )
                 Spacer(modifier = GlanceModifier.defaultWeight())
+                if (isDoubleToday) {
+                    Box(
+                        modifier = GlanceModifier
+                            .background(doubleGoldBg)
+                            .cornerRadius(12.dp)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "✦ مضاعفة",
+                            style = TextStyle(
+                                color = doubleGoldText,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                    }
+                    Spacer(modifier = GlanceModifier.width(4.dp))
+                }
                 Box(
                     modifier = GlanceModifier
-                        .background(goldBg)
+                        .background(if (isDoubleToday) doubleGoldBg else goldBg)
                         .cornerRadius(12.dp)
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = StreakState.formatDaysAr(effectiveStreak),
                         style = TextStyle(
-                            color = goldText,
+                            color = if (isDoubleToday) doubleGoldText else goldText,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
