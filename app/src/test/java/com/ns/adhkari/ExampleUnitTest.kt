@@ -876,4 +876,36 @@ class ExampleUnitTest {
             assertFalse("${item.id} contains bare end-of-ayah mark", item.arabic.contains('\u06DD') || item.arabicPlain.contains('\u06DD'))
         }
     }
+
+    @Test
+    fun `session tracker finds first and next incomplete item accurately`() {
+        val items = listOf(
+            DhikrItem("i0", "morning", "0", "أ", "أ", "", "", "", targetCount = 1, sortOrder = 0),
+            DhikrItem("i1", "morning", "1", "ب", "ب", "", "", "", targetCount = 3, sortOrder = 1),
+            DhikrItem("i2", "morning", "2", "ت", "ت", "", "", "", targetCount = 1, sortOrder = 2),
+            DhikrItem("i3", "morning", "3", "ث", "ث", "", "", "", targetCount = 1, sortOrder = 3)
+        )
+
+        // Empty list and already complete return null
+        assertEquals(null, SessionTracker.firstIncompleteIndex(emptyList(), emptyMap()))
+        assertEquals(null, SessionTracker.firstIncompleteIndex(items, emptyMap(), alreadyMarkedComplete = true))
+
+        // Fresh session starts at index 0
+        assertEquals(0, SessionTracker.firstIncompleteIndex(items, emptyMap()))
+
+        // Partially completed skips done items and finds partial/undone item
+        val partial = mapOf("i0" to 0, "i1" to 2, "i2" to 0)
+        assertEquals(1, SessionTracker.firstIncompleteIndex(items, partial))
+
+        // All done returns null
+        val allDone = SessionTracker.markAllRemainingDone(items, emptyMap())
+        assertEquals(null, SessionTracker.firstIncompleteIndex(items, allDone))
+        assertEquals(null, SessionTracker.nextIncompleteIndex(items, allDone, afterIndex = 0))
+
+        // nextIncompleteIndex skips already-done i2 and jumps straight to i3
+        assertEquals(3, SessionTracker.nextIncompleteIndex(items, partial, afterIndex = 1))
+
+        // nextIncompleteIndex wraps around to earlier incomplete item when none remain after
+        assertEquals(1, SessionTracker.nextIncompleteIndex(items, partial, afterIndex = 3))
+    }
 }

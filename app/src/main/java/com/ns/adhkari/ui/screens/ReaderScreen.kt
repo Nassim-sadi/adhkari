@@ -109,7 +109,8 @@ fun ReaderScreen(
     onMarkRemainingDone: () -> Unit,
     onResetSession: () -> Unit,
     onToggleViewMode: (ReaderViewMode) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    scrollToIncompleteTrigger: Int = 0
 ) {
     // Keep screen awake while reading Adhkar
     val view = LocalView.current
@@ -224,16 +225,67 @@ fun ReaderScreen(
         else -> "أذكار الصباح"
     }
 
-    val listState = rememberLazyListState()
-    val pagerState = rememberPagerState(pageCount = { items.size.coerceAtLeast(1) })
-    var lastPage by remember { mutableIntStateOf(0) }
+    val sessionKey = when {
+        isRecoveryMode -> "recovery"
+        salat != null -> "salat_${salat.key}"
+        category != null -> "cat_${category.key}"
+        period != null -> "period_${period.key}"
+        else -> "default"
+    }
+    val initialIncompleteIndex = remember(sessionKey) {
+        SessionTracker.firstIncompleteIndex(items, effectiveRemainingMap, alreadyComplete) ?: 0
+    }
+    val clampedInitialIndex = initialIncompleteIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = clampedInitialIndex)
+    val pagerState = rememberPagerState(
+        initialPage = clampedInitialIndex,
+        pageCount = { items.size.coerceAtLeast(1) }
+    )
+    var lastPage by remember(sessionKey) { mutableIntStateOf(pagerState.currentPage) }
 
     val currentRemainingMap by rememberUpdatedState(effectiveRemainingMap)
+    val currentAlreadyComplete by rememberUpdatedState(alreadyComplete)
     val currentAutoAdvance by rememberUpdatedState(settings.autoAdvanceOnComplete)
     val currentHapticEnabled by rememberUpdatedState(settings.hapticOnTap)
     val currentOnTapItem by rememberUpdatedState(onTapItem)
     val currentOnUndoItem by rememberUpdatedState(onUndoItem)
     val currentOnMarkItemDone by rememberUpdatedState(onMarkItemDone)
+
+    // Scroll to the first incomplete dhikr when opening the session or switching view modes.
+    var lastScrolledMode by remember(sessionKey) { mutableStateOf<ReaderViewMode?>(null) }
+    var lastHandledTrigger by remember(sessionKey) { mutableIntStateOf(scrollToIncompleteTrigger) }
+
+    LaunchedEffect(sessionKey, viewMode, items.isNotEmpty()) {
+        if (items.isEmpty()) return@LaunchedEffect
+        if (lastScrolledMode != viewMode) {
+            val target = SessionTracker.firstIncompleteIndex(items, currentRemainingMap, currentAlreadyComplete) ?: 0
+            val clamped = target.coerceIn(0, items.lastIndex)
+            lastScrolledMode = viewMode
+            if (viewMode == ReaderViewMode.SINGLE_CARD_SWIPE) {
+                lastPage = clamped
+                if (pagerState.currentPage != clamped) {
+                    pagerState.scrollToPage(clamped)
+                }
+            } else if (listState.firstVisibleItemIndex != clamped) {
+                listState.scrollToItem(clamped)
+            }
+        }
+    }
+
+    // Re-scroll smoothly when a notification deep-link re-targets an already open Reader screen.
+    LaunchedEffect(scrollToIncompleteTrigger, items.isNotEmpty(), viewMode) {
+        if (items.isEmpty() || scrollToIncompleteTrigger == lastHandledTrigger) return@LaunchedEffect
+        lastHandledTrigger = scrollToIncompleteTrigger
+        val target = SessionTracker.firstIncompleteIndex(items, currentRemainingMap, currentAlreadyComplete) ?: 0
+        val clamped = target.coerceIn(0, items.lastIndex)
+        if (viewMode == ReaderViewMode.SINGLE_CARD_SWIPE) {
+            lastPage = clamped
+            pagerState.animateScrollToPage(clamped)
+        } else {
+            listState.animateScrollToItem(clamped)
+        }
+    }
 
     // Hybrid tracking in Single-Card Swipe mode: swiping deliberately past a 1x item marks it done
     LaunchedEffect(pagerState, items, viewMode) {
@@ -263,9 +315,10 @@ fun ReaderScreen(
             if (willCompleteCard && currentAutoAdvance) {
                 scope.launch {
                     delay(220)
-                    val nextIndex = index + 1
-                    if (nextIndex < items.size) {
+                    val nextIndex = SessionTracker.nextIncompleteIndex(items, currentRemainingMap, afterIndex = index)
+                    if (nextIndex != null && nextIndex in items.indices) {
                         if (viewMode == ReaderViewMode.SINGLE_CARD_SWIPE) {
+                            lastPage = nextIndex
                             pagerState.animateScrollToPage(nextIndex)
                         } else {
                             listState.animateScrollToItem(nextIndex)
@@ -540,6 +593,14 @@ fun ReaderScreen(
                     onClick = {
                         onResetSession()
                         showResetDialog = false
+                        scope.launch {
+                            if (viewMode == ReaderViewMode.SINGLE_CARD_SWIPE) {
+                                lastPage = 0
+                                pagerState.scrollToPage(0)
+                            } else {
+                                listState.scrollToItem(0)
+                            }
+                        }
                     }
                 ) {
                     Text("إعادة ضبط")

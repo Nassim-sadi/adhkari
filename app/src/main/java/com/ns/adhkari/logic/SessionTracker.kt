@@ -65,6 +65,41 @@ object SessionTracker {
         return alreadyMarkedComplete || items.all { remainingFor(it, remainingMap) == 0 }
     }
 
+    /**
+     * Returns the index of the first item that is not yet complete (remaining > 0),
+     * or null if [items] is empty, [alreadyMarkedComplete] is true, or all items are done.
+     */
+    fun firstIncompleteIndex(
+        items: List<DhikrItem>,
+        remainingMap: Map<String, Int>,
+        alreadyMarkedComplete: Boolean = false
+    ): Int? {
+        if (items.isEmpty() || alreadyMarkedComplete) return null
+        val index = items.indexOfFirst { remainingFor(it, remainingMap) > 0 }
+        return if (index >= 0) index else null
+    }
+
+    /**
+     * Returns the index of the next incomplete item after [afterIndex], wrapping around
+     * to earlier incomplete items if all subsequent items are already done.
+     * Returns null if no other incomplete item remains.
+     */
+    fun nextIncompleteIndex(
+        items: List<DhikrItem>,
+        remainingMap: Map<String, Int>,
+        afterIndex: Int
+    ): Int? {
+        if (items.isEmpty()) return null
+        for (i in (afterIndex + 1) until items.size) {
+            if (remainingFor(items[i], remainingMap) > 0) return i
+        }
+        val upper = afterIndex.coerceAtMost(items.size)
+        for (i in 0 until upper) {
+            if (remainingFor(items[i], remainingMap) > 0) return i
+        }
+        return null
+    }
+
     fun sessionStatus(
         items: List<DhikrItem>,
         remainingMap: Map<String, Int>,

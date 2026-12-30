@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -267,13 +268,19 @@ private fun MainContent(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     val isOnMainRoute = currentRoute == AdhkariRoutes.MAIN || currentRoute == null
+    var notificationScrollTrigger by remember { mutableIntStateOf(0) }
 
     // Deep-link directly to Reader when launched from a Morning or Evening notification
     LaunchedEffect(pendingLaunchPeriodKey) {
         if (!pendingLaunchPeriodKey.isNullOrBlank()) {
             val targetPeriod = AdhkarPeriod.fromKey(pendingLaunchPeriodKey)
+            val currentMode = navController.currentBackStackEntry?.arguments?.getString("mode")
+            val isAlreadyOnTarget = currentRoute == AdhkariRoutes.READER && currentMode == targetPeriod.key
             navController.navigate(AdhkariRoutes.readerRoute(targetPeriod.key)) {
                 launchSingleTop = true
+            }
+            if (isAlreadyOnTarget) {
+                notificationScrollTrigger += 1
             }
             onConsumeLaunchPeriod()
         }
@@ -650,7 +657,8 @@ private fun MainContent(
                     onMarkRemainingDone = onMarkRemainingDone,
                     onResetSession = onResetSession,
                     onToggleViewMode = viewModel::setViewMode,
-                    onBack = onBack
+                    onBack = onBack,
+                    scrollToIncompleteTrigger = notificationScrollTrigger
                 )
             }
         }
@@ -719,6 +727,7 @@ private fun homeSlice(s: AdhkariUiState): AdhkariUiState = AdhkariUiState(
     categoryCounts = s.categoryCounts,
     streakState = s.streakState,
     effectiveStreak = s.effectiveStreak,
+    lastSevenDays = s.lastSevenDays,
     progress = DailySessionProgress(""),
     companionStatus = s.companionStatus,
     morningStatus = s.morningStatus,
